@@ -16,6 +16,6 @@ test("the map card pulse text reads 5,1s in pt", () => {
   assert.equal(en.customize.pulseEvery(formatDecimal(5.1, "en")), "pulse every 5.1s");
 });
 
-test("the in-run hint is translated", () => {
-  assert.notEqual(pt.controls.runHint, en.controls.runHint);
+test("the in-run button is translated", () => {
+  assert.notEqual(pt.controls.pulse, en.controls.pulse);
 });

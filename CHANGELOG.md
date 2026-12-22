@@ -6,6 +6,38 @@ post-1.0.1 entries below are reconstructed from the project's commit history.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased] - The overhaul
+
+### Added
+- **Pulse**: an action during the swing. Space, a tap on the field or the big button spends a charge to kick the bob along its motion. Do it at the bottom of the arc (a guide marks the window) for a **PERFECT**: a harder kick, points, and Fever. After a snap the same button **dashes** the freed bob at the nearest orb. Three charges, refilled by hits and by time.
+- **Fever**: hits and PERFECTs fill a bar; when full, points are ×2, the combo clock stops and the rope wears half as fast for 8 seconds. Each Fever in a run needs 20 more hits than the last.
+- **Special orbs**: about 7% of orbs are a bomb, chain lightning, jackpot, extra Pulse, combo star or rope mend. Bombs set off bombs.
+- **Contracts**: three rotating goals that pay Momentum scaled to your income, and a Golden Token every fifth one. One can be swapped each minute.
+- **Cog perks**: ten permanent upgrades bought with prestige Cogs. Spending Cogs keeps their income bonus. One of them fires Pulses for you while Auto-Run is on.
+- **Content**: Dynamo and Demolition bobs, the Powder Works map (three times the special orbs), four late machines, three workshop upgrades, two income boosts, two rig combos and 18 achievements.
+- **Quality of life**: buy ×1 / ×10 / Max machines, Max gear levels, a "next goal" line and a badge on the shop with how much you can afford, a run report with best-run tag, Fever, rope and charge gauges, a new ×2 gear milestone at level 150, and switches for screen shake, the Pulse guide and the Fever glow.
+
+### Changed
+- **Longer, livelier swings**: air drag is about a third lower on every line and bob.
+- **Combos pay more, for longer**: +5% per stack to ×2 at 20, then slower to ×3 at 100, with callouts at 10, 25, 50 and 100. The bonus every fifth stack stops growing at 50, and stacked point buffs are damped past ×5, so a lucky chain is a jackpot and not a skipped tier.
+- **Economy**: machine and workshop-upgrade prices are respaced so there is something to buy at every stage. The achievement bonus now caps at +20%.
+- **Sharper field**: orbs, bobs, walls and ropes are redrawn from cached sprites, with a motion trail and outlined numbers. Labels stack instead of printing over each other.
+- **One toast queue** for achievements, contracts and offline earnings.
+- Space launches, then Pulses. Dragging an empty part of the field pans the camera; hold or drag the bob to swing it by hand.
+
+### Fixed
+- **The game wrote the whole save hundreds of times a second** (344/s measured in a run). It now writes at most about once a second, and at once when the tab is hidden or closed.
+- **Restoring a backup could be overwritten** by the game still running before the reload.
+- **Fast bobs jumped over orbs** between frames. Hits now test the whole path.
+- **Saved buffs came back with a wrong time left**, because their timestamps were relative to the old page.
+- **The Arc Surge multiplier compared two different clocks** in the arena.
+- A corrupt Momentum value in a save no longer spreads to the bank.
+
+### Removed
+- The Vercel analytics package: the game is hosted on Cloudflare.
+
+Save version 27; older saves migrate on load.
+
 ## [Unreleased] - Visual overlaps
 
 ### Fixed

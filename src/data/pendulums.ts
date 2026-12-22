@@ -414,6 +414,38 @@ export const PENDULUMS: PendulumDef[] = [
       tokenPullStrength: 4,
     },
   },
+  {
+    id: "dynamo-bob",
+    name: "Dynamo Bob",
+    description:
+      "Winds up static as it swings. Every 4th hit lets go of a lightning bolt that jumps through 6 orbs.",
+    weight: 4,
+    bobCount: 1,
+    bobSpacing: 0,
+    bobRadius: R(26),
+    maxAngularVelocity: 0.6,
+    basePointMultiplier: 15,
+    rarity: "legendary",
+    cost: 15_000_000,
+    unlock: { stat: "totalMomentum", gte: 18_000_000 },
+    behavior: { kind: "storm", everyHits: 4, boltJumps: 6 },
+  },
+  {
+    id: "demolition-bob",
+    name: "Demolition Bob",
+    description:
+      "Packed with charges. Every 6th hit goes off like a Bomb orb and clears everything around it.",
+    weight: 7,
+    bobCount: 1,
+    bobSpacing: 0,
+    bobRadius: R(34),
+    maxAngularVelocity: 0.42,
+    basePointMultiplier: 21,
+    rarity: "legendary",
+    cost: 60_000_000,
+    unlock: { stat: "totalMomentum", gte: 70_000_000 },
+    behavior: { kind: "bomber", everyHits: 6, blastRadius: S(190) },
+  },
 ];
 
 export const PENDULUM_MAP = new Map(PENDULUMS.map((p) => [p.id, p]));

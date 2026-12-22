@@ -17,6 +17,10 @@ const GLASS: Record<string, { top: string; bottom: string; light: string; leaf: 
   "bumper-colosseum": { top: "#2e2a14", bottom: "#0b0a04", light: "#f7e7a0", leaf: "#1c1a0a" },
   layers: { top: "#14302f", bottom: "#040c0c", light: "#d0f0e0", leaf: "#0a1e1e" },
   "black-hole": { top: "#1a1630", bottom: "#05040c", light: "#d8ccf5", leaf: "#100c20" },
+  "moon-base": { top: "#1c2a36", bottom: "#060a0f", light: "#dfe9f5", leaf: "#0e1822" },
+  "conveyor-yard": { top: "#332d10", bottom: "#0c0a03", light: "#fbe59a", leaf: "#1d1907" },
+  "magnet-storm": { top: "#331a2e", bottom: "#0d060b", light: "#f5bfe0", leaf: "#1d0d1a" },
+  "powder-works": { top: "#381a12", bottom: "#0e0604", light: "#ffc79a", leaf: "#200f09" },
 };
 
 const frameSlot = { key: "", canvas: null as HTMLCanvasElement | null };

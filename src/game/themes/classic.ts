@@ -22,6 +22,7 @@ const SITE_BACKGROUNDS: Record<string, [string, string]> = {
   "moon-base": ["#14172a", "#05060c"],
   "conveyor-yard": ["#1f1a0e", "#0b0803"],
   "magnet-storm": ["#1f0d1c", "#09030a"],
+  "powder-works": ["#2a1112", "#0c0405"],
 };
 
 const MINOR = 12;

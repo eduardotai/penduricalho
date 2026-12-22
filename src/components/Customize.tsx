@@ -35,6 +35,7 @@ import {
 import { meetsUnlock } from "../game/clickerEconomy";
 import {
   bulkLevelUpCost,
+  maxAffordableLevels,
   itemScoreMult,
   nextMilestone,
 } from "../game/levels";
@@ -61,13 +62,13 @@ interface CustomizeProps {
   onClose: () => void;
 }
 
-const BUY_AMOUNTS = [1, 10, 50, 100] as const;
+const BUY_AMOUNTS = [1, 10, 50, 100, "max"] as const;
 type BuyAmount = (typeof BUY_AMOUNTS)[number];
 
 export default function Customize({ open, onClose }: CustomizeProps) {
   const t = useT();
   const [tab, setTab] = useState<Tab>("pendulum");
-  // Cookie-Clicker-style buy multiplier: level up 1/10/50/100 at once. Shared
+  // Cookie-Clicker-style buy multiplier: level up 1/10/50/100/Max at once. Shared
   // across the bob & rope tabs and reset to 1 each time the shop opens.
   const [buyAmount, setBuyAmount] = useState<BuyAmount>(1);
 
@@ -271,7 +272,7 @@ function BuyAmountSelector({
                 : "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
             }`}
           >
-            ×{n}
+            {n === "max" ? t.workshop.max : `×${n}`}
           </button>
         ))}
       </div>
@@ -430,12 +431,14 @@ function LevelControl({
 }) {
   const t = useT();
   const levelUp = useGameStore((s) => s.levelUp);
-  const batchCost = bulkLevelUpCost(cost, level, buyAmount);
+  // Max shows the price of one level while none is affordable.
+  const count = buyAmount === "max" ? Math.max(1, maxAffordableLevels(cost, level, momentum)) : buyAmount;
+  const batchCost = bulkLevelUpCost(cost, level, count);
   const canAfford = momentum >= batchCost;
   const bonusPct = Math.round((itemScoreMult(level) - 1) * 100);
   const next = nextMilestone(level);
   // A milestone is hit when buying this batch crosses one of the milestone levels.
-  const milestoneReady = next != null && level + buyAmount >= next;
+  const milestoneReady = next != null && level + count >= next;
 
   return (
     <div className="mt-2 flex items-center justify-between gap-3 border-t border-dashed border-slate-700/70 pt-2">
@@ -454,7 +457,7 @@ function LevelControl({
       <button
         onClick={() => {
           playUiClick();
-          const ok = levelUp(kind, itemId, buyAmount);
+          const ok = levelUp(kind, itemId, count);
           playGameSound(ok ? "ui-buy" : "ui-error");
         }}
         disabled={!canAfford}
@@ -462,7 +465,7 @@ function LevelControl({
       >
         <span>
           {t.customize.levelUp}
-          {buyAmount > 1 ? ` ×${buyAmount}` : ""}
+          {count > 1 ? ` ×${count}` : ""}
         </span>
         <FormattedNumber value={batchCost} className="font-mono" interactive={false} />
       </button>

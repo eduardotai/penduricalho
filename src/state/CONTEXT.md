@@ -27,6 +27,8 @@
 - `prestigeCogs`, `prestigeCount`, `prestigeLifetimeMomentum` — prestige (v25), `prestige()` action; formulas in `game/prestige.ts`. `globalUpgrades` (v26, `buyGlobalUpgrade`, data in `data/globalUpgrades.ts`) also feeds it. `globalIncomeMult(state)` there is the one place every scaling income source multiplies by (zone hits in GameCanvas, `computeClickGain`, CPS in `workshopSnapshot`).
 - `ownedThemes`, `themeId` — Shop themes (v24); `buyTheme` / `equipTheme`. The default theme is always owned; `normalizeCosmeticState` drops unknown ids.
 
+- `perks` (Cogs spent are derived from the levels, never subtracted from `prestigeCogs`), `contracts`, `contractsDone`, `contractSwapAt`, `totalPerfects` / `totalSpecials` / `totalFevers` (v27)
+
 ### Run State (mostly transient)
 - `isRunning`, `runStartId`, `runMomentum`, `runStalled`
 - `activeModifiers[]` — current timed effects (with expiresAt)
@@ -125,7 +127,7 @@ Direct `.getState()` is the safe way to read/write from imperative loops.
 
 ## Gotchas
 
-- `activeModifiers` and `persistentBonuses` have `expiresAt` timestamps (Date.now() based).
+- `activeModifiers` and `persistentBonuses` have `expiresAt` timestamps (`performance.now()` based, so only valid in the current page).
 - Combo state is intentionally simple (just count + timestamp). The "frenzy" scaling logic lives in the game loop, not here.
 - `pendingGoldenTokens` can be > 0 while not in a run. The "Use Token" button is enabled in that state.
 - Camera values in the store are the ones saved to localStorage. Live dragging updates the store on pointer up (or throttled).
@@ -145,6 +147,14 @@ Direct `.getState()` is the safe way to read/write from imperative loops.
 - `src/CONTEXT.md` (top level mental model)
 - `src/game/CONTEXT.md` (what the game loop actually writes into this store)
 - `src/components/` (the UI that drives most of the actions)
+
+## Save writes
+
+`saveStorage.ts` coalesces the persist middleware's writes to about one per second and flushes when the page hides or closes. Anything that writes the save key itself and then reloads must call `gameSaveStorage.suspend()`, or the outgoing page overwrites it. `persistentBonuses` are saved as remaining time and rebased on load.
+
+## Canvas ↔ HUD bridge
+
+`runFx.ts` is a separate, never-saved store: the canvas publishes charges, Fever and rope wear to it (throttled to 80 ms), and buttons ask for a Pulse by bumping `pulseSeq`. `nextGoal.ts` finds the next affordable gear.
 
 ## Save migrations
 

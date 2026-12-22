@@ -7,6 +7,7 @@ import { useGameStore } from "./store";
 // is the manual way to move it between browsers or devices (a file they
 // download, or text they copy).
 import { SAVE_STORAGE_KEY, cloudSave } from "./cloudSave";
+import { gameSaveStorage } from "./saveStorage";
 export { SAVE_STORAGE_KEY };
 
 // Envelope wrapper around the raw persisted record. The magic + format let us
@@ -45,12 +46,13 @@ function isPersistRecord(value: unknown): value is PersistRecord {
 
 /**
  * Flush the live store to localStorage, then return the raw persisted record.
- * Zustand's persist writes synchronously on each state change, but a brand-new
- * player who has never triggered a write may not have a stored entry yet — a
- * no-op set guarantees one exists and is current before we read it.
+ * Writes are coalesced (see saveStorage.ts), and a brand-new player may not
+ * have a stored entry yet — a no-op set plus a flush guarantees one exists and
+ * is current before we read it.
  */
 function readCurrentPersistRecord(): PersistRecord {
   useGameStore.setState((s) => ({ lastActiveAt: s.lastActiveAt }));
+  gameSaveStorage.flush();
   const raw = localStorage.getItem(SAVE_STORAGE_KEY);
   if (raw) {
     try {
@@ -178,6 +180,9 @@ export function importSaveString(text: string): ImportResult {
   }
   try {
     localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(record));
+    // The page keeps running until it reloads: without this, the live game
+    // writes its own state back over the save that was just restored.
+    gameSaveStorage.suspend();
     // The imported save is now the newest copy: don't let the cloud roll it back.
     cloudSave()?.markLocalChanged();
   } catch {

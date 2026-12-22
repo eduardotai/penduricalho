@@ -1,6 +1,7 @@
 import Matter from "matter-js";
 import type { HitZone, SiteDef, Vec2 } from "../types";
 import { HIT_ZONE_SCALE } from "./worldConstants";
+import { ORB_MAP, type OrbKind } from "./orbs";
 
 // Probability (per zone hit) of spawning a Token on the canvas. Tokens are a
 // visible, collectable thing now — not a silent buff — so we lean higher to
@@ -98,6 +99,8 @@ export interface HitZoneHandle {
   zone: HitZone;
   body: Matter.Body;
   hitFlashUntil: number;
+  /** Bumped whenever the orb moves elsewhere, so queued pops can tell it's gone. */
+  generation: number;
 }
 
 export interface HitZoneField {
@@ -302,7 +305,7 @@ function createZone(
     label: `zone:${zone.id}`,
   });
   Matter.World.add(world, body);
-  return { zone, body, hitFlashUntil: 0 };
+  return { zone, body, hitFlashUntil: 0, generation: 0 };
 }
 
 export function relocateZone(
@@ -321,6 +324,31 @@ export function relocateZone(
   handle.zone.multiplier = +(randomBetween(1, 1.5)).toFixed(2);
   handle.zone.modifierChance = MODIFIER_CHANCE_BASE + Math.random() * 0.1;
   handle.zone.gild = 0;
+  handle.zone.orb = undefined;
+  handle.generation += 1;
+}
+
+/** Turn an orb into a special one (or back into an ordinary one). */
+export function setZoneOrb(handle: HitZoneHandle, orb: OrbKind | undefined) {
+  handle.zone.orb = orb;
+  if (orb) handle.zone.radius *= ORB_MAP.get(orb)?.size ?? 1;
+}
+
+/**
+ * True when a hitter of radius `r` moving from `a` to `b` this frame touches
+ * the circle. Fast bobs cover several orb widths per frame; testing only the
+ * end point let them jump clean over orbs in their path.
+ */
+export function sweptCircleHit(a: Vec2, b: Vec2, r: number, center: Vec2, radius: number): boolean {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  const t =
+    len2 > 0 ? Math.max(0, Math.min(1, ((center.x - a.x) * dx + (center.y - a.y) * dy) / len2)) : 1;
+  const px = a.x + dx * t - center.x;
+  const py = a.y + dy * t - center.y;
+  const reach = r + radius;
+  return px * px + py * py <= reach * reach;
 }
 
 /**
@@ -384,6 +412,8 @@ export function regenerateHitZones(
     handle.zone.multiplier = +(randomBetween(1, 1.5)).toFixed(2);
     handle.zone.modifierChance = MODIFIER_CHANCE_BASE + Math.random() * 0.1;
     handle.zone.gild = 0;
+    handle.zone.orb = undefined;
+    handle.generation += 1;
     handle.hitFlashUntil = 0;
   }
 }

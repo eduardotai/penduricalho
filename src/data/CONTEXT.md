@@ -24,6 +24,8 @@ This is the **single place** to add new bobs, ropes, sites, cosmetics, tokens, o
 | `sites.ts`          | `SITES`, `SITE_MAP`, `STARTER_SITE_ID` | Arena definitions (gravity, walls, rings, black hole, etc.) |
 | `tokens.ts`         | `TOKENS`, token roll helpers         | Token kinds, weights, which modifier they grant |
 | `modifiers.ts`      | `MODIFIERS`, `MODIFIER_MAP`          | Timed effects (bigger bob, speed ramp, etc.) |
+| `contracts.ts`      | `CONTRACTS`, `rollContract`, `advanceContract`, `contractPay` | Rotating goals; the store's `track(kind, n)` advances them |
+| `perks.ts`          | `PERKS`, `perkEffects(levels)`       | Permanent Cog upgrades (names in en + pt live in the def) |
 | `maneuvers.ts`      | `MANEUVERS`                          | (Currently simple; bonus scoring actions) |
 | `bobShapes.ts`      | `BOB_SHAPES`, `SHAPE_MAP`, starter   | Visual shapes (circle, star, cog, ring, etc.) |
 | `bobSkins.ts`       | `BOB_SKINS`, `SKIN_MAP`, starter     | Visual palettes + patterns (28 entries) |

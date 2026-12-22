@@ -74,6 +74,14 @@ Zones have `basePoints * multiplier * current pointMult from modifiers`.
 - `frenzyMultipliers(behavior, combo)`, `chaosBounds`, `rollChaosTargets`, `lerpChaos` — pure helpers used by GameCanvas and by the headless income sim, so balance numbers measure what the game runs.
 - Balance: `node scripts/sim-income.mjs [rope] [site] [runs] [launch|hand]` prints points/s per bob vs cost (`tests/support/incomeSim.ts`; behaviors other than Frenzy/Chaos/Nitro are scored as plain swings). `tests/bobBalance.test.ts` guards the late-tier curve.
 
+Hits use `sweptCircleHit` (the bob's whole path this frame). `HitZoneHandle.generation` goes up on every relocation, so delayed pops can tell that their target has moved.
+
+### Pulse, combo and Fever (`pulse.ts`, `comboTiers.ts`)
+Pure rules; `GameCanvas` applies the velocities. `comboScoreMult` and `comboMilestoneBonus` are shared with the headless income sim. All arena points go through `scoreValue` in GameCanvas.
+
+### Special orbs (`orbs.ts`, `orbSprites.ts`)
+`rollOrbKind` decides, `setZoneOrb` marks the zone, `triggerOrb` in GameCanvas runs the effect. Blast and lightning pops are queued in `pendingPops`. Only direct hits can roll a new special, which keeps chains from feeding themselves.
+
 ### Tokens & Modifiers (`tokens.ts`, `modifiers.ts`)
 - `TokenField` manages the drifting physical pickups.
 - `ActiveModifier[]` in the store are the live effects.

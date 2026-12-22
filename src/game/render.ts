@@ -3,7 +3,10 @@ import { TOKEN_MAP } from "../data/tokens";
 import { type WallField } from "./engine";
 import type { PendulumHandle } from "./pendulum";
 import { getEffectiveBobRadius, getOrderedBobBodies } from "./pendulum";
-import type { HitZoneField } from "./hitZones";
+import type { HitZoneField, HitZoneHandle } from "./hitZones";
+import { ORB_MAP } from "./orbs";
+import { GLOW_REACH, glowSprite, orbBodySprite, specialOrbSprite } from "./orbSprites";
+import { cachedLayer } from "./themes/artUtils";
 import type { TokenField } from "./tokens";
 import { getTokenLifeFraction } from "./tokens";
 import type { EffectsState } from "./effects";
@@ -57,7 +60,7 @@ export function drawSiteAnchor(rc: RenderContext, anchor: Vec2) {
  */
 export function drawWalls(rc: RenderContext, field: WallField) {
   if (field.walls.length === 0) return;
-  const t = 9;
+  const t = 20;
   // Draw at the actual cage rectangle so larger arenas render their walls in
   // the right place, not at the playfield edges.
   const { minX, minY, maxX, maxY } = field.bounds;
@@ -102,8 +105,8 @@ export function drawWalls(rc: RenderContext, field: WallField) {
     rc.ctx.fillRect(x, y, bw, bh);
     rc.ctx.globalAlpha = 1;
     rc.ctx.strokeStyle = withAlpha(edge, 0.7);
-    rc.ctx.lineWidth = 1.5;
-    rc.ctx.strokeRect(x + 0.75, y + 0.75, bw - 1.5, bh - 1.5);
+    rc.ctx.lineWidth = 3;
+    rc.ctx.strokeRect(x + 1.5, y + 1.5, bw - 3, bh - 3);
 
     // Cracks build up as the wall takes hits, hinting it's about to shatter.
     // Capped to a clean visual count regardless of how high the wall's max HP
@@ -112,19 +115,19 @@ export function drawWalls(rc: RenderContext, field: WallField) {
     if (cracks > 0) {
       const horizontal = wall.side === "top" || wall.side === "bottom";
       const span = horizontal ? cageW : cageH;
-      rc.ctx.strokeStyle = withAlpha("#fee2e2", 0.6);
-      rc.ctx.lineWidth = 1;
+      rc.ctx.strokeStyle = withAlpha("#fee2e2", 0.75);
+      rc.ctx.lineWidth = 3;
       for (let i = 0; i < cracks; i++) {
         const f = (i + 1) / (cracks + 1);
         rc.ctx.beginPath();
         if (horizontal) {
           const cx = minX + span * f;
           rc.ctx.moveTo(cx, y);
-          rc.ctx.lineTo(cx + (i % 2 === 0 ? 5 : -5), y + bh);
+          rc.ctx.lineTo(cx + (i % 2 === 0 ? 11 : -11), y + bh);
         } else {
           const cy = minY + span * f;
           rc.ctx.moveTo(x, cy);
-          rc.ctx.lineTo(x + bw, cy + (i % 2 === 0 ? 5 : -5));
+          rc.ctx.lineTo(x + bw, cy + (i % 2 === 0 ? 11 : -11));
         }
         rc.ctx.stroke();
       }
@@ -219,139 +222,205 @@ function zonePhase(x: number, y: number) {
 }
 
 export function drawHitZones(rc: RenderContext, field: HitZoneField) {
+  const ctx = rc.ctx;
   const style = getRenderTheme().zone;
   const tiers = style.tiers;
+  const bloom = style.glow === "bloom";
+  const specials: HitZoneHandle[] = [];
   for (const h of field.zones) {
     const z = h.zone;
+    if (z.orb) {
+      specials.push(h);
+      continue;
+    }
     const { x, y } = z.position;
+    const r = z.radius;
     const tier = tiers[Math.max(0, Math.min(tiers.length - 1, z.basePoints - 1))];
     const phase = zonePhase(x, y);
     const pulse = 0.5 + 0.5 * Math.sin(rc.now / 520 + phase);
-    const flashActive = h.hitFlashUntil > rc.now;
+    const flash = h.hitFlashUntil > rc.now;
     const bonusRings = z.multiplier >= 1.35 ? 2 : z.multiplier >= 1.2 ? 1 : 0;
-    const tokenGlow = z.modifierChance >= 0.24;
+    const args = { x, y, r, tier, flash, pulse, phase, now: rc.now };
 
-    const args = { x, y, r: z.radius, tier, flash: flashActive, pulse, phase, now: rc.now };
+    ctx.save();
 
-    rc.ctx.save();
-
-    const bloom = style.glow === "bloom";
     // "bloom" = additive glow that flares on hit instead of just tinting.
-    const glowR = bloom
-      ? z.radius * (flashActive ? 2.1 : 1.45) + pulse * z.radius * 0.12
-      : z.radius + 8 + pulse * 4;
-    const glow = rc.ctx.createRadialGradient(x, y, z.radius * 0.35, x, y, glowR);
-    glow.addColorStop(
-      0,
-      withAlpha(
-        tier.glow,
-        bloom
-          ? flashActive ? 0.65 : 0.16 + pulse * 0.08
-          : flashActive ? 0.5 : 0.22 + pulse * 0.1
-      )
-    );
-    glow.addColorStop(1, withAlpha(tier.glow, 0));
-    if (bloom) rc.ctx.globalCompositeOperation = "lighter";
-    rc.ctx.fillStyle = glow;
-    rc.ctx.beginPath();
-    rc.ctx.arc(x, y, glowR, 0, Math.PI * 2);
-    rc.ctx.fill();
-    rc.ctx.globalCompositeOperation = "source-over";
+    const glowR = r * (bloom ? (flash ? GLOW_REACH : 1.5) : 1.4) + pulse * r * 0.12;
+    ctx.globalAlpha = bloom ? (flash ? 0.65 : 0.2 + pulse * 0.1) : flash ? 0.6 : 0.3 + pulse * 0.12;
+    if (bloom) ctx.globalCompositeOperation = "lighter";
+    ctx.drawImage(glowSprite(tier.glow), x - glowR, y - glowR, glowR * 2, glowR * 2);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
 
     // Midas gild: a solid gold band per stack, so gilded orbs read at a glance.
     for (let g = 0; g < (z.gild ?? 0); g++) {
-      rc.ctx.beginPath();
-      rc.ctx.arc(x, y, z.radius + 6 + g * 7, 0, Math.PI * 2);
-      rc.ctx.strokeStyle = withAlpha("#facc15", 0.85 - g * 0.15);
-      rc.ctx.lineWidth = 4;
-      rc.ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, y, r + 6 + g * 7, 0, Math.PI * 2);
+      ctx.strokeStyle = withAlpha("#facc15", 0.85 - g * 0.15);
+      ctx.lineWidth = 4;
+      ctx.stroke();
     }
 
-    for (let i = 0; i < bonusRings; i++) {
-      const ringR = z.radius + 5 + i * 4 + pulse * 1.5;
-      rc.ctx.beginPath();
-      rc.ctx.arc(x, y, ringR, 0, Math.PI * 2);
-      rc.ctx.strokeStyle = withAlpha(tier.glow, flashActive ? 0.7 : 0.28 + pulse * 0.12);
-      rc.ctx.lineWidth = 1.5;
-      rc.ctx.stroke();
+    if (bonusRings > 0) {
+      ctx.strokeStyle = withAlpha(tier.glow, flash ? 0.7 : 0.34 + pulse * 0.12);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < bonusRings; i++) {
+        const ringR = r + 5 + i * 5 + pulse * 1.5;
+        ctx.moveTo(x + ringR, y);
+        ctx.arc(x, y, ringR, 0, Math.PI * 2);
+      }
+      ctx.stroke();
     }
 
-    rc.ctx.beginPath();
-    rc.ctx.arc(x, y, z.radius, 0, Math.PI * 2);
-    const bodyGrad = rc.ctx.createRadialGradient(
-      x - z.radius * 0.32,
-      y - z.radius * 0.32,
-      z.radius * 0.12,
-      x,
-      y,
-      z.radius
-    );
-    if (flashActive) {
-      bodyGrad.addColorStop(0, "#fffbeb");
-      bodyGrad.addColorStop(0.5, "#fde68a");
-      bodyGrad.addColorStop(1, tier.fill);
-    } else {
-      bodyGrad.addColorStop(0, tier.core);
-      bodyGrad.addColorStop(0.4, tier.glow);
-      bodyGrad.addColorStop(1, tier.fill);
-    }
-    rc.ctx.fillStyle = bodyGrad;
-    rc.ctx.fill();
-    style.rim(rc.ctx, args);
-    rc.ctx.stroke();
-
-    rc.ctx.beginPath();
-    rc.ctx.ellipse(
-      x - z.radius * 0.2,
-      y - z.radius * 0.26,
-      z.radius * 0.24,
-      z.radius * 0.15,
-      -0.5,
-      0,
-      Math.PI * 2
-    );
-    rc.ctx.fillStyle = withAlpha("#ffffff", flashActive ? 0.8 : 0.45 + pulse * 0.06);
-    rc.ctx.fill();
-
-    // Tier gem — bright center pip sized by value (arcade target, not a bet label)
-    const gemR = 2 + z.basePoints * 0.55;
-    rc.ctx.beginPath();
-    rc.ctx.arc(x, y + z.radius * 0.06, gemR, 0, Math.PI * 2);
-    rc.ctx.fillStyle = flashActive ? "#fff7ed" : withAlpha("#ffffff", 0.92);
-    rc.ctx.fill();
-
-    // Reticle marks these as score targets (distinct from floating loot pickups).
-    rc.ctx.beginPath();
-    rc.ctx.arc(x, y, z.radius * 0.58, 0, Math.PI * 2);
-    rc.ctx.strokeStyle = withAlpha("#ffffff", flashActive ? 0.55 : 0.18 + pulse * 0.08);
-    rc.ctx.lineWidth = 1;
-    rc.ctx.stroke();
-
-    if (style.crosshair) {
-      const tickLen = z.radius * 0.22;
-      rc.ctx.strokeStyle = withAlpha("#ffffff", flashActive ? 0.5 : 0.2);
-      rc.ctx.beginPath();
-      rc.ctx.moveTo(x - tickLen, y);
-      rc.ctx.lineTo(x + tickLen, y);
-      rc.ctx.moveTo(x, y - tickLen);
-      rc.ctx.lineTo(x, y + tickLen);
-      rc.ctx.stroke();
-    }
-    style.decorate?.(rc.ctx, args);
+    ctx.drawImage(orbBodySprite(tier, z.basePoints, flash, style.crosshair), x - r, y - r, r * 2, r * 2);
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    style.rim(ctx, args);
+    ctx.stroke();
+    style.decorate?.(ctx, args);
 
     // Zones that can drop loot: dashed arc on the rim (not a separate floating orb).
-    if (tokenGlow && !flashActive) {
-      rc.ctx.setLineDash([3, 5]);
-      rc.ctx.beginPath();
-      rc.ctx.arc(x, y, z.radius + 4, phase, phase + Math.PI * 0.85);
-      rc.ctx.strokeStyle = withAlpha("#fef08a", 0.42 + pulse * 0.1);
-      rc.ctx.lineWidth = 1.5;
-      rc.ctx.stroke();
-      rc.ctx.setLineDash([]);
+    if (z.modifierChance >= 0.24 && !flash) {
+      ctx.setLineDash([5, 7]);
+      ctx.beginPath();
+      ctx.arc(x, y, r + 5, phase, phase + Math.PI * 0.85);
+      ctx.strokeStyle = withAlpha("#fef08a", 0.5 + pulse * 0.1);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
 
-    rc.ctx.restore();
+    ctx.restore();
   }
+
+  // Special orbs go on top, same look in every theme so players learn them once.
+  for (const h of specials) {
+    const z = h.zone;
+    const kind = z.orb!;
+    const def = ORB_MAP.get(kind)!;
+    const { x, y } = z.position;
+    const phase = zonePhase(x, y);
+    const pulse = 0.5 + 0.5 * Math.sin(rc.now / 260 + phase);
+    const r = z.radius * (1 + pulse * 0.05);
+    ctx.save();
+    ctx.globalAlpha = 0.45 + pulse * 0.3;
+    const glowR = r * GLOW_REACH;
+    ctx.drawImage(glowSprite(def.color), x - glowR, y - glowR, glowR * 2, glowR * 2);
+    ctx.globalAlpha = 1;
+    ctx.drawImage(specialOrbSprite(kind), x - r, y - r, r * 2, r * 2);
+    for (let g = 0; g < (z.gild ?? 0); g++) {
+      ctx.beginPath();
+      ctx.arc(x, y, r + 6 + g * 7, 0, Math.PI * 2);
+      ctx.strokeStyle = withAlpha("#facc15", 0.85 - g * 0.15);
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
+    const spin = rc.now / 900 + phase;
+    ctx.strokeStyle = withAlpha(def.color, 0.85);
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    for (let i = 0; i < 3; i++) {
+      const a0 = spin + (i * Math.PI * 2) / 3;
+      ctx.moveTo(x + Math.cos(a0) * (r + 9), y + Math.sin(a0) * (r + 9));
+      ctx.arc(x, y, r + 9, a0, a0 + 1.1);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/** Ribbon behind the bob; hotter and longer-lasting as the combo climbs. */
+export function drawMotionTrail(
+  rc: RenderContext,
+  trail: readonly { x: number; y: number; t: number }[],
+  radius: number,
+  trailMs: number,
+  color: string,
+  strength: number
+) {
+  if (trail.length < 2 || strength <= 0) return;
+  const ctx = rc.ctx;
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.lineCap = "round";
+  for (let i = 1; i < trail.length; i++) {
+    const a = trail[i - 1];
+    const b = trail[i];
+    const k = 1 - Math.max(0, Math.min(1, (rc.now - b.t) / Math.max(1, trailMs)));
+    if (k <= 0) continue;
+    ctx.strokeStyle = withAlpha(color, 0.3 * strength * k * k);
+    ctx.lineWidth = Math.max(2, radius * 1.5 * k);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * PERFECT window: the slice of arc at the bottom of the swing where a Pulse
+ * counts double. Dim while no charge is ready, bright as the bob crosses it.
+ */
+export function drawPerfectWindow(
+  rc: RenderContext,
+  pivot: Vec2,
+  reach: number,
+  halfAngle: number,
+  ready: boolean,
+  inside: boolean
+) {
+  const ctx = rc.ctx;
+  const color = inside ? "#fef08a" : "#fb923c";
+  const alpha = !ready ? 0.12 : inside ? 0.95 : 0.4;
+  const down = Math.PI / 2;
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.strokeStyle = withAlpha(color, alpha);
+  ctx.lineWidth = inside && ready ? 14 : 8;
+  ctx.beginPath();
+  ctx.arc(pivot.x, pivot.y, reach, down - halfAngle, down + halfAngle);
+  ctx.stroke();
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  for (const s of [-1, 1]) {
+    const a = down + halfAngle * s;
+    ctx.moveTo(pivot.x + Math.cos(a) * (reach - 22), pivot.y + Math.sin(a) * (reach - 22));
+    ctx.lineTo(pivot.x + Math.cos(a) * (reach + 22), pivot.y + Math.sin(a) * (reach + 22));
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+const feverSlot = { key: "", canvas: null as HTMLCanvasElement | null };
+
+/** Screen-space Fever frame: warm vignette breathing around the edges. */
+export function drawFeverFrame(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  now: number,
+  /** 1 at the start, 0 when Fever ends. */
+  left: number
+) {
+  // Painted small and stretched: it is a smooth gradient, and this keeps a
+  // full-screen radial gradient out of every frame.
+  const layer = cachedLayer(feverSlot, "fever", 160, 100, (g, w, h) => {
+    g.scale(1, h / w);
+    const grad = g.createRadialGradient(w / 2, w / 2, w * 0.36, w / 2, w / 2, w * 0.72);
+    grad.addColorStop(0, "rgba(251,113,24,0)");
+    grad.addColorStop(0.6, "rgba(249,115,22,0.35)");
+    grad.addColorStop(1, "rgba(244,63,94,0.75)");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, w, w);
+  });
+  const fade = Math.min(1, left * 6);
+  ctx.save();
+  ctx.globalAlpha = (0.55 + 0.2 * Math.sin(now / 130)) * fade;
+  ctx.drawImage(layer, 0, 0, width, height);
+  ctx.restore();
 }
 
 export function drawTokens(rc: RenderContext, field: TokenField) {
@@ -382,14 +451,10 @@ export function drawTokens(rc: RenderContext, field: TokenField) {
     tracePickupShape(rc.ctx, 0, baseR * 0.18, baseR * 0.72, def.isGolden ?? false);
     rc.ctx.fill();
 
-    const glowR = baseR + 8 + pulse * 5;
-    const glow = rc.ctx.createRadialGradient(0, 0, baseR * 0.25, 0, 0, glowR);
-    glow.addColorStop(0, withAlpha(def.color, 0.55));
-    glow.addColorStop(1, withAlpha(def.color, 0));
-    rc.ctx.fillStyle = glow;
-    rc.ctx.beginPath();
-    rc.ctx.arc(0, 0, glowR, 0, Math.PI * 2);
-    rc.ctx.fill();
+    const glowR = baseR * 2 + pulse * 6;
+    rc.ctx.globalAlpha = fade * 0.75;
+    rc.ctx.drawImage(glowSprite(def.color), -glowR, -glowR, glowR * 2, glowR * 2);
+    rc.ctx.globalAlpha = fade;
 
     rc.ctx.setLineDash([4, 4]);
     rc.ctx.beginPath();
@@ -413,7 +478,7 @@ export function drawTokens(rc: RenderContext, field: TokenField) {
 
     rc.ctx.rotate(-spin);
     rc.ctx.fillStyle = "rgba(15,23,42,0.88)";
-    rc.ctx.font = `bold ${def.isGolden ? 12 : 10}px "Inter Variable", Inter, sans-serif`;
+    rc.ctx.font = `800 ${Math.round(baseR * 0.78)}px "Inter Variable", Inter, sans-serif`;
     rc.ctx.textAlign = "center";
     rc.ctx.textBaseline = "middle";
     rc.ctx.fillText(tokenGlyph(def.kind), 0, 0.5);
@@ -575,11 +640,11 @@ export function drawPendulum(
     // Rope pivot indicator dot.
     rc.ctx.fillStyle = "#94a3b8";
     rc.ctx.beginPath();
-    rc.ctx.arc(pivot.x, pivot.y, 7, 0, Math.PI * 2);
+    rc.ctx.arc(pivot.x, pivot.y, 13, 0, Math.PI * 2);
     rc.ctx.fill();
     rc.ctx.fillStyle = "#1e293b";
     rc.ctx.beginPath();
-    rc.ctx.arc(pivot.x, pivot.y, 3, 0, Math.PI * 2);
+    rc.ctx.arc(pivot.x, pivot.y, 6, 0, Math.PI * 2);
     rc.ctx.fill();
   }
 
@@ -590,7 +655,17 @@ export function drawPendulum(
     if (!Number.isFinite(bx) || !Number.isFinite(by)) continue;
 
     const r = bob.circleRadius ?? defaultRadius;
-    drawBobBody(rc.ctx, bx, by, r, skin, shape, density);
+    // On the line the bob turns with it (its top faces the pivot); freed, it
+    // tumbles with its own spin. Art is drawn around the origin and turned.
+    const angle =
+      snapped || isBeltConveyor
+        ? bob.angle
+        : Math.atan2(by - pivot.y, bx - pivot.x) - Math.PI / 2;
+    rc.ctx.save();
+    rc.ctx.translate(bx, by);
+    rc.ctx.rotate(Number.isFinite(angle) ? angle : 0);
+    drawBobBody(rc.ctx, 0, 0, r, skin, shape, density);
+    rc.ctx.restore();
   }
   rc.ctx.restore();
 }
@@ -729,13 +804,6 @@ export function drawEffects(rc: RenderContext, eff: EffectsState) {
     rc.ctx.fill();
   }
   rc.ctx.restore();
-  rc.ctx.font = `${theme.floatFont.weight} ${FLOAT_TEXT_FONT_SIZE}px ${theme.floatFont.family}`;
-  rc.ctx.textAlign = "center";
-  for (const f of eff.floats) {
-    const a = 1 - f.life / f.maxLife;
-    rc.ctx.fillStyle = withAlpha(f.color, a);
-    rc.ctx.fillText(f.value, f.x, f.y);
-  }
   for (const r of eff.rings) {
     const t = Math.max(0, Math.min(1, (rc.now - r.start) / Math.max(1, r.until - r.start)));
     rc.ctx.strokeStyle = withAlpha(r.color, (1 - t) * 0.75);
@@ -763,6 +831,22 @@ export function drawEffects(rc: RenderContext, eff: EffectsState) {
     rc.ctx.beginPath();
     rc.ctx.arc(h.x, h.y, h.radius + (1 - remaining) * HIT_FLASH_EXPAND, 0, Math.PI * 2);
     rc.ctx.stroke();
+  }
+  // Numbers last, outlined, so they stay readable over orbs and flashes. They
+  // pop in slightly large and hold full opacity for the first half.
+  rc.ctx.textAlign = "center";
+  rc.ctx.lineJoin = "round";
+  for (const f of eff.floats) {
+    const t = f.life / f.maxLife;
+    const a = Math.min(1, (1 - t) * 2);
+    const pop = 1 + Math.max(0, 1 - f.life / 110) * 0.35;
+    const size = Math.round(FLOAT_TEXT_FONT_SIZE * f.scale * pop);
+    rc.ctx.font = `${theme.floatFont.weight} ${size}px ${theme.floatFont.family}`;
+    rc.ctx.lineWidth = size * 0.16;
+    rc.ctx.strokeStyle = `rgba(4,7,14,${(a * 0.65).toFixed(3)})`;
+    rc.ctx.strokeText(f.value, f.x, f.y);
+    rc.ctx.fillStyle = withAlpha(f.color, a);
+    rc.ctx.fillText(f.value, f.x, f.y);
   }
 }
 
@@ -803,6 +887,9 @@ const ROPE_LINE_WIDTH: Record<string, number> = {
   "titan-cable": 3,
   "magnetic-tether": 1.5,
 };
+
+/** Line widths were tuned before the world grew 3×; on screen they drew under 1 px. */
+const LINE_SCALE = 1.9;
 
 function parseHex(color: string): [number, number, number] | null {
   if (!color.startsWith("#") || color.length < 7) return null;
@@ -882,15 +969,15 @@ function attachmentColor(attachment: AttachmentDef, stretch = 1): string {
 
 function attachmentLineWidth(attachment: AttachmentDef, stretch = 1): number {
   if (attachment.type === "rope") {
-    return ROPE_LINE_WIDTH[attachment.id] ?? 3;
+    return (ROPE_LINE_WIDTH[attachment.id] ?? 3) * LINE_SCALE;
   }
   switch (attachment.type) {
     case "rod":
-      return 5;
+      return 5 * LINE_SCALE;
     case "chain":
-      return 4;
+      return 4 * LINE_SCALE;
     case "elastic":
-      return Math.max(1, 2.8 / stretch);
+      return Math.max(1, 2.8 / stretch) * LINE_SCALE;
   }
 }
 

@@ -30,13 +30,15 @@ export function startClickerEngine(): () => void {
       const gain = Math.floor(earnAcc);
       if (gain > 0) {
         earnAcc -= gain;
-        store.getState().addMomentum(gain);
+        store.getState().addMomentum(gain, false);
       }
     }
 
     // Arc Surge proc (foreground, not in modals — cheap check)
     if (!document.hidden && t - lastArcCheck >= 1000) {
       lastArcCheck = t;
+      // Hits, combos and run totals don't check achievements themselves.
+      store.getState().checkAchievements();
       if (!isArcSurgeActive(s.arcSurgeUntil, t) && t >= nextSurgeAt) {
         store.getState().startArcSurge(t);
         nextSurgeAt = nextArcSurgeAt(t, t);

@@ -3,20 +3,37 @@ import { GENERATORS } from "../data/generators";
 import { CLICK_UPGRADES } from "../data/clickUpgrades";
 import { useGameStore } from "../state/store";
 import {
+  bulkGeneratorCost,
   clickUpgradeCost,
-  generatorCost,
+  clickUpgradeMultFromLevels,
+  computeTotalCps,
+  maxAffordableGenerators,
   meetsUnlock,
 } from "../game/clickerEconomy";
 import { FormattedNumberInline } from "./FormattedNumber";
 import { playUiClick } from "../audio/soundMap";
-import { useT } from "../i18n";
+import { useT, useLang, locDesc, locName } from "../i18n";
+import { formatNumber } from "../lib/formatNumber";
+import { perkEffects } from "../data/perks";
+import { globalIncomeMult } from "../game/prestige";
 import { Hand, Lock, Wrench, Zap } from "lucide-react";
 import { ContentIcon, ICON_STROKE } from "./ui/icons";
 
 type Tab = "build" | "upgrades";
 
+const BUY_COUNTS = [1, 10, "max"] as const;
+const CLICK_EFFECTS = Object.fromEntries(CLICK_UPGRADES.map((u) => [u.id, u.effect]));
+
 export default function WorkshopPanel() {
   const t = useT();
+  const lang = useLang();
+  const [buyCount, setBuyCount] = useState<(typeof BUY_COUNTS)[number]>(1);
+  const incomeMult = useGameStore(
+    (s) =>
+      clickUpgradeMultFromLevels(s.clickUpgradeLevels, CLICK_EFFECTS).workshopMult *
+      perkEffects(s.perks).cpsMult *
+      globalIncomeMult(s)
+  );
   const [tab, setTab] = useState<Tab>("build");
   const momentum = useGameStore((s) => s.momentum);
   const stats = useGameStore((s) => s.stats);
@@ -141,11 +158,38 @@ export default function WorkshopPanel() {
         ))}
       </div>
 
+      {tab === "build" && (
+        <div className="well flex gap-1 self-end p-1" role="group" aria-label={t.workshop.buy}>
+          {BUY_COUNTS.map((n) => (
+            <button
+              key={n}
+              type="button"
+              aria-pressed={buyCount === n}
+              onClick={() => {
+                playUiClick();
+                setBuyCount(n);
+              }}
+              className={`min-w-[44px] rounded-md px-2 py-1 font-mono text-[11px] font-bold transition-colors ${
+                buyCount === n ? "bg-brand-500 text-slate-950" : "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+              }`}
+            >
+              {n === "max" ? t.workshop.max : `×${n}`}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="scrollbar-thin min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-contain pr-0.5">
         {tab === "build" &&
           GENERATORS.map((g) => {
             const owned = generatorCounts[g.id] ?? 0;
-            const cost = generatorCost(g.baseCost, g.costMult, owned);
+            const count =
+              buyCount === "max"
+                ? Math.max(1, maxAffordableGenerators(g.baseCost, g.costMult, owned, momentum))
+                : buyCount;
+            const cost = bulkGeneratorCost(g.baseCost, g.costMult, owned, count);
+            const cps = (n: number) => computeTotalCps({ [g.id]: n }, GENERATORS, 1) * incomeMult;
+            const each = formatNumber(cps(owned + 1) - cps(owned), "short", lang);
             const locked = !meetsUnlock(g.unlock, stats);
             const canBuy = !locked && momentum >= cost;
             return (
@@ -154,24 +198,31 @@ export default function WorkshopPanel() {
                 type="button"
                 disabled={locked || !canBuy}
                 onClick={() => {
-                  if (buyGenerator(g.id)) playUiClick();
+                  if (buyGenerator(g.id, buyCount)) playUiClick();
                 }}
-                className="card flex w-full items-center gap-2.5 px-2 py-1.5 text-left enabled:hover:border-brand-500/50 enabled:active:translate-y-px disabled:opacity-45"
+                title={`${locDesc(lang, "generator", g.id, g.description)}${locked ? "" : `\n${t.workshop.each(each)}`}`}
+                className="card flex w-full items-center gap-2.5 px-2 py-1.5 text-left enabled:hover:border-brand-500/50 enabled:active:translate-y-px disabled:opacity-60"
               >
                 <span className="well flex h-9 w-9 shrink-0 items-center justify-center text-brand-300">
                   {locked ? <Lock size={16} strokeWidth={ICON_STROKE} aria-hidden /> : <ContentIcon kind="generator" id={g.id} size={18} />}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xs font-bold text-slate-100">{g.name}</span>
-                  <span className="font-mono text-[9px] text-slate-500">
-                    {locked ? t.workshop.locked : `${t.workshop.buy}`}
+                  <span className="block truncate text-xs font-bold text-slate-100">{locName(lang, "generator", g.id, g.name)}</span>
+                  <span className="block truncate font-mono text-[9px] text-slate-400">
+                    {locked
+                      ? t.workshop.locked
+                      : owned > 0
+                        ? t.workshop.making(formatNumber(cps(owned), "short", lang))
+                        : t.workshop.each(each)}
                   </span>
                 </span>
                 <span className="flex shrink-0 flex-col items-end">
                   <span className="font-mono text-[11px] font-bold text-brand-300">
                     <FormattedNumberInline value={cost} interactive={false} />
                   </span>
-                  <span className="font-mono text-[9px] text-slate-400">×{owned}</span>
+                  <span className="font-mono text-[9px] text-slate-400">
+                    {count > 1 && <span className="text-slate-500">+{count} · </span>}×{owned}
+                  </span>
                 </span>
               </button>
             );
@@ -197,8 +248,8 @@ export default function WorkshopPanel() {
                   {locked ? <Lock size={16} strokeWidth={ICON_STROKE} aria-hidden /> : <ContentIcon kind="clickUpgrade" id={u.id} size={18} />}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xs font-bold text-slate-100">{u.name}</span>
-                  <span className="line-clamp-2 text-[9px] leading-snug text-slate-500">{u.description}</span>
+                  <span className="block truncate text-xs font-bold text-slate-100">{locName(lang, "clickUpgrade", u.id, u.name)}</span>
+                  <span className="line-clamp-2 text-[9px] leading-snug text-slate-400">{locDesc(lang, "clickUpgrade", u.id, u.description)}</span>
                 </span>
                 <span className="flex shrink-0 flex-col items-end">
                   <span className="font-mono text-[11px] font-bold text-brand-300">

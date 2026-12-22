@@ -15,7 +15,9 @@ The only component that matters for the simulation is `GameCanvas.tsx` — it is
 | `ControlPanel.tsx` | Start/Run Again, equipment picker, token use button, shop access. |
 | `Customize.tsx`    | Skins + shapes grid (cosmetic shop). |
 | `Settings.tsx`     | Audio, language, auto-run/token toggles, reset, tutorial. |
-| `IdleToast.tsx`    | Shows offline earnings on return. |
+| `Toasts.tsx`       | One queue for achievement, contract and offline-earnings notices. |
+| `RunGauges.tsx`    | Pulse charge pips, Fever and rope bars (read `useRunFx`). |
+| `Contracts.tsx`    | The three active contracts (top right on desktop, More drawer on phones). |
 | `FormattedNumber.tsx` | Tiny helper for nice number display. |
 | `TitleScreen.tsx`  | Title card per page load; the audio-unlock gate. |
 | `ui/Window.tsx`    | Shared window shell (scrim, drawer, lid, tabs, footer, Esc). Use it for any new window. |
@@ -64,7 +66,8 @@ Rough per-frame order (very important to preserve):
 
 ### Input Model (Post Plan C)
 
-- **Drag to swing**: Grab the bob/rope to manually influence the swing (fun flavor during spectator runs).
+- **Pulse**: Space, the big button and a tap on the field all call `primaryAction()` (`state/primaryAction.ts`): Pulse a live swing, or launch a new one. Dragging an empty part of the field pans the camera.
+- **Drag to swing**: Grab the bob/rope (hold 150 ms or move 10 px while a run is live) to manually influence the swing (fun flavor during spectator runs).
 - **Launch**: "Start Run" from the control panel actually launches the rig with impulse. The arena is a spectator physics spectacle.
 - Workshop pumping happens exclusively via the dedicated Pump button in `WorkshopPanel` (not on the canvas bob).
 - Golden token spend is detected via `goldenTokenConsumeEpoch` changing.

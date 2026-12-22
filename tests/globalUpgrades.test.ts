@@ -94,5 +94,5 @@ test("v25 (and v23) saves migrate to v26 with no boosts; junk ids dropped", () =
   assert.equal(m23.prestigeCogs, 0);
   const junk = mergeSave({ globalUpgrades: ["global-x2", "nope", "global-x2", 5] }, useGameStore.getState());
   assert.deepEqual(junk.globalUpgrades, ["global-x2"]);
-  assert.equal(SAVE_VERSION, 26);
+  assert.ok(SAVE_VERSION >= 26);
 });

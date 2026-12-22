@@ -2,8 +2,9 @@ import Matter from "matter-js";
 import type { TokenDef, TokenInstance, TokenKind, Vec2 } from "../types";
 import { getTokenLifetime } from "../data/tokens";
 
-const TOKEN_RADIUS = 18;
-const GOLDEN_TOKEN_RADIUS = 22;
+// World units; at the default camera one unit is about a third of a pixel.
+const TOKEN_RADIUS = 30;
+const GOLDEN_TOKEN_RADIUS = 38;
 const TOKEN_LABEL_PREFIX = "token:";
 
 export interface TokenHandle {

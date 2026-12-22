@@ -3,7 +3,7 @@
 //
 // Every owned bob and rope can be leveled up repeatedly with Momentum. Each
 // level grants a small permanent score multiplier for that item *when
-// equipped*, with bonus ×2 jumps at the milestone levels (10 / 50 / 100).
+// equipped*, with bonus ×2 jumps at the milestone levels (10 / 50 / 100 / 150).
 //
 // This module is the single source of truth for the cost curve and the bonus
 // math, so the store (spend), the canvas (scoring), and the shop UI all agree.
@@ -12,7 +12,7 @@
 // ---------------------------------------------------------------------------
 
 /** Levels at which the item earns an extra ×2 score jump. */
-export const LEVEL_MILESTONES = [10, 50, 100] as const;
+export const LEVEL_MILESTONES = [10, 50, 100, 150] as const;
 
 /** Linear score gain per level (+2% each). */
 const PER_LEVEL = 0.02;
@@ -56,6 +56,19 @@ export function bulkLevelUpCost(
     total += levelUpCost(purchaseCost, currentLevel + i);
   }
   return total;
+}
+
+/** How many levels `momentum` pays for in one go. */
+export function maxAffordableLevels(purchaseCost: number, currentLevel: number, momentum: number): number {
+  let left = momentum;
+  let n = 0;
+  while (n < 1000) {
+    const c = levelUpCost(purchaseCost, currentLevel + n);
+    if (!(c <= left)) break;
+    left -= c;
+    n++;
+  }
+  return n;
 }
 
 /** How many milestones a given level has reached (0..LEVEL_MILESTONES.length). */

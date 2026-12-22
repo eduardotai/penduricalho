@@ -46,6 +46,12 @@ interface CloudMeta {
   syncedAt?: number;
 }
 
+/** Called just before a sync reads the save, to write out coalesced changes. */
+let beforeRead: () => void = () => {};
+export function onBeforeCloudRead(fn: () => void) {
+  beforeRead = fn;
+}
+
 export type CloudStatus =
   | { kind: "idle" }
   | { kind: "synced"; at: number }
@@ -247,6 +253,7 @@ export function createCloudSave(deps: CloudDeps) {
   /** Upload when the save changed since the last successful upload. */
   async function sync(opts: { keepalive?: boolean } = {}): Promise<boolean> {
     if (suspended) return false;
+    beforeRead();
     const raw = noteLocalChange();
     if (!raw || raw === lastUploadedRaw) return false;
     const record = parseRecord(raw);

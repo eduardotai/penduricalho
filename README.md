@@ -2,7 +2,7 @@
 
 > A physics-based idle clicker about momentum. Launch a pendulum, watch it whip through a field of multiplier circles, and grind the points into heavier bobs, exotic ropes, and stranger places to swing.
 
-Pendulum Clicker is a browser game built on a real [Matter.js](https://brm.io/matter-js/) physics simulation. There's no twist-the-bob clicking grind — you set up a rig, hit **Start Run**, and the physics does the rest: a tangential launch impulse flings the bob into an arc, every multiplier circle it clips banks momentum and builds a combo, and the run ends when the rope wears through and **snaps** — triggering a finale where the freed bob ricochets, devours, or detonates depending on what you've equipped.
+Pendulum Clicker is a browser game built on a real [Matter.js](https://brm.io/matter-js/) physics simulation. You set up a rig, hit **Start Run**, and time your **Pulses** to keep it flying: a tangential launch impulse flings the bob into an arc, every multiplier circle it clips banks momentum and builds a combo, and the run ends when the rope wears through and **snaps** — triggering a finale where the freed bob ricochets, devours, or detonates depending on what you've equipped.
 
 The whole game is the meta-loop around that one swing: **earn momentum → buy a better rig → the next swing is wilder.**
 
@@ -31,9 +31,10 @@ The whole game is the meta-loop around that one swing: **earn momentum → buy a
 
 1. **Build a rig** — pick a *bob* (the swinging mass), a *rope* (what it hangs from), and a *site* (the arena it swings in).
 2. **Start a run** — the bob gets a launch impulse and begins its arc. Every multiplier circle it sweeps through scores points, banks **momentum**, and extends your **combo**.
-3. **Collect tokens** — timed buffs (bigger bob, speed ramps, echo bobs, rope patches…) drop mid-run and drift into the field.
-4. **Ride the snap** — the rope has per-run **durability** that drains under the bob's weight over time. When it hits zero the rope snaps and the run reaches its finale; what happens next depends on your bob's *behavior*.
-5. **Spend & upgrade** — momentum is the currency. Unlock heavier bobs, longer/weirder ropes, new sites, and cosmetics, each gated behind stat milestones (total hits, best combo, total momentum…).
+3. **Pulse** — press Space or tap to spend a charge and kick the bob along its motion. At the bottom of the arc it's a **PERFECT**: a harder kick, points, and progress toward **Fever** (×2 points). After a snap, Pulse dashes the freed bob at the nearest orb.
+4. **Collect tokens** — timed buffs (bigger bob, speed ramps, echo bobs, rope patches…) drop mid-run and drift into the field.
+5. **Ride the snap** — the rope has per-run **durability** that drains under the bob's weight over time. When it hits zero the rope snaps and the run reaches its finale; what happens next depends on your bob's *behavior*.
+6. **Spend & upgrade** — momentum is the currency. Unlock heavier bobs, longer/weirder ropes, new sites, and cosmetics, each gated behind stat milestones (total hits, best combo, total momentum…).
 
 Progress persists locally via Zustand's `persist` middleware, so your unlocks and stats survive a refresh.
 
@@ -81,6 +82,15 @@ The arena changes the rules of the swing and the snap finale:
 - **Bumper Cage / Arena / Colosseum** — walled arenas (small → large) with **breakable walls**: slam one hard enough and it shatters, kicking the bob with extra impulse.
 - **The Layers** — concentric circular walls ringing the mount, with multiplier circles between the rings; the snap finale ricochets through every ring on the way out.
 - **Black Hole** — a gravity-well singularity drags every bob toward its core, walls keeping them contained.
+
+- **Moon Base / Conveyor Yard / Magnet Storm** — late maps with gravity tides, drifting orbs and magnetic pulses.
+- **Powder Works** — three times as many special orbs.
+
+### Special Orbs, Contracts & Perks
+
+- **Special orbs** — bombs, chain lightning, jackpots, spare Pulses, combo stars and rope mends mixed into the field.
+- **Contracts** — three rotating goals that pay Momentum, plus a Golden Token every fifth one.
+- **Prestige** — reset for Cogs. They raise all income for good, and can be spent on ten permanent perks.
 
 ### Tokens & Modifiers
 
@@ -166,6 +176,7 @@ Then open **http://localhost:5173**.
 | --- | --- |
 | `npm run dev` | Local dev server with HMR |
 | `npm run build` | Type-check (`tsc -b`) and produce a production build in `dist/` |
+| `npm test` | Run the test suite |
 | `npm run preview` | Serve the production build locally |
 
 ---

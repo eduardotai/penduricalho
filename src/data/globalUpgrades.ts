@@ -40,6 +40,30 @@ export const GLOBAL_UPGRADES: GlobalUpgradeDef[] = [
     mult: 3,
     requires: "global-x2",
   },
+  {
+    id: "global-x3b",
+    name: { en: "Grand Complication", pt: "Grande Complicação" },
+    description: {
+      en: "Triples all Momentum income once more (×18 with the first two).",
+      pt: "Triplica mais uma vez toda a renda de Momentum (×18 com os dois primeiros).",
+    },
+    icon: "🧭",
+    cost: 400_000_000,
+    mult: 3,
+    requires: "global-x3",
+  },
+  {
+    id: "global-x4",
+    name: { en: "Perpetual Calendar", pt: "Calendário Perpétuo" },
+    description: {
+      en: "Quadruples all Momentum income (×72 with the full set).",
+      pt: "Quadruplica toda a renda de Momentum (×72 com o conjunto inteiro).",
+    },
+    icon: "📅",
+    cost: 10_000_000_000,
+    mult: 4,
+    requires: "global-x3b",
+  },
 ];
 
 export const GLOBAL_UPGRADE_MAP = new Map(GLOBAL_UPGRADES.map((u) => [u.id, u]));

@@ -3,8 +3,12 @@ import { useGameStore } from "../state/store";
 import { useEquippedAttachment, useEquippedPendulum, useEquippedSite } from "../state/selectors";
 import { playUiClick } from "../audio/soundMap";
 import { AudioManager } from "../audio/AudioManager";
+import { useRunFx } from "../state/runFx";
+import { primaryAction } from "../state/primaryAction";
+import { shopGoals } from "../state/nextGoal";
+import Contracts from "./Contracts";
+import RunGauges, { PulsePips } from "./RunGauges";
 import { useT, useLang, locName } from "../i18n";
-import { WORKSHOP_CLICKER_ENABLED } from "../config/features";
 import { ActiveComboLine } from "./RigCombos";
 import {
   ChevronDown,
@@ -13,9 +17,11 @@ import {
   RotateCcw,
   ShoppingBag,
   SlidersHorizontal,
+  Space,
   Sparkles,
   Square,
   Trophy,
+  Zap,
 } from "lucide-react";
 import { ICON_STROKE, PendulumGlyph, type IconComponent } from "./ui/icons";
 
@@ -37,7 +43,11 @@ export default function ControlPanel({ onOpenCustomize, onOpenSettings, onOpenAc
   const isRunning = useGameStore((s) => s.isRunning);
   const runStalled = useGameStore((s) => s.runStalled);
   const totalRuns = useGameStore((s) => s.totalRuns);
-  const startRun = useGameStore((s) => s.startRun);
+  const charged = useRunFx((s) => s.charges >= 1);
+  const snapped = useRunFx((s) => s.snapped);
+  // The press that already pulsed on pointerdown must not act again on click.
+  const swallowClick = useRef(false);
+  const affordable = useGameStore((s) => shopGoals(s).affordable);
   const hardEndRun = useGameStore((s) => s.hardEndRun);
   const [hardEndConfirmOpen, setHardEndConfirmOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -124,11 +134,11 @@ export default function ControlPanel({ onOpenCustomize, onOpenSettings, onOpenAc
     label: string;
     icon: IconComponent;
     onClick: () => void;
-    accent?: boolean;
+    badge?: number;
     testId: string;
   }[] = [
-    { label: t.controls.shop, icon: ShoppingBag, onClick: onOpenCustomize, testId: "nav-shop" },
-    { label: t.controls.achievements ?? "Achievements", icon: Trophy, onClick: onOpenAchievements, accent: true, testId: "nav-achievements" },
+    { label: t.controls.shop, icon: ShoppingBag, onClick: onOpenCustomize, badge: affordable, testId: "nav-shop" },
+    { label: t.controls.achievements ?? "Achievements", icon: Trophy, onClick: onOpenAchievements, testId: "nav-achievements" },
     { label: t.prestige.button, icon: Sparkles, onClick: onOpenPrestige, testId: "nav-prestige" },
     { label: t.controls.settings, icon: SlidersHorizontal, onClick: onOpenSettings, testId: "nav-settings" },
   ];
@@ -137,7 +147,8 @@ export default function ControlPanel({ onOpenCustomize, onOpenSettings, onOpenAc
   return (
     <div className="pointer-events-auto w-full min-w-0">
       <div className="plate plate-screws flex w-full flex-col items-stretch gap-2 p-2.5 sm:gap-2.5 sm:p-3.5">
-        <div className="hidden items-center gap-2.5 px-1 pt-0.5 md:flex">
+        {/* Short desktop windows drop the loadout line and flatten the nav, so the run card above stays visible. */}
+        <div className="hidden items-center gap-2.5 px-1 pt-0.5 md:flex md:[@media(max-height:800px)]:hidden">
           <div className="well flex h-9 w-9 shrink-0 items-center justify-center text-brand-300">
             <PendulumGlyph size={20} className={running ? "swing" : undefined} />
           </div>
@@ -150,8 +161,8 @@ export default function ControlPanel({ onOpenCustomize, onOpenSettings, onOpenAc
               <span className="text-slate-600"> / </span>
               {locName(lang, "site", site.id, site.name)}
             </div>
+            <ActiveComboLine pendulumId={pendulum.id} attachmentId={attachment.id} />
           </div>
-          <ActiveComboLine pendulumId={pendulum.id} attachmentId={attachment.id} />
         </div>
 
         {hasToken && (
@@ -175,22 +186,47 @@ export default function ControlPanel({ onOpenCustomize, onOpenSettings, onOpenAc
           </button>
         )}
 
+        {running && <RunGauges />}
+
         <button
-          onClick={() => {
-            if (!canLaunch) return;
+          // A Pulse is all timing, so it fires on press, not on release.
+          onPointerDown={(e) => {
+            swallowClick.current = false;
+            if (!running || e.button !== 0) return;
+            swallowClick.current = true;
             AudioManager.unlock();
-            playUiClick();
-            startRun();
+            primaryAction();
           }}
-          disabled={!canLaunch}
+          onClick={() => {
+            if (swallowClick.current) {
+              swallowClick.current = false;
+              return;
+            }
+            AudioManager.unlock();
+            if (canLaunch) playUiClick();
+            primaryAction();
+          }}
           data-testid="launch"
-          className={`key ${canLaunch ? "key-primary" : ""} min-h-[56px] w-full whitespace-nowrap px-3 sm:min-h-[64px] ${running ? "text-sm" : "text-base"}`}
+          title={running ? t.hud.pulseTitle : undefined}
+          className={`key ${canLaunch || charged ? "key-primary" : ""} min-h-[60px] w-full touch-manipulation whitespace-nowrap px-3 text-base sm:min-h-[68px]`}
         >
           {running ? (
-            <>
-              <PendulumGlyph size={22} className="swing" />
-              {t.controls.running}
-            </>
+            <span className="flex w-full items-center justify-between gap-3">
+              <span className="flex items-center gap-2">
+                <Zap size={20} strokeWidth={2.25} fill="currentColor" aria-hidden />
+                {snapped ? t.controls.dash : t.controls.pulse}
+              </span>
+              <span className="flex items-center gap-2.5">
+                <PulsePips />
+                <kbd
+                  className="hidden rounded border border-current px-1 opacity-70 md:block"
+                  title={t.controls.space}
+                  aria-label={t.controls.space}
+                >
+                  <Space size={14} strokeWidth={2.5} aria-hidden />
+                </kbd>
+              </span>
+            </span>
           ) : (
             <>
               {hasRunBefore ? (
@@ -202,12 +238,6 @@ export default function ControlPanel({ onOpenCustomize, onOpenSettings, onOpenAc
             </>
           )}
         </button>
-
-        {WORKSHOP_CLICKER_ENABLED && running && (
-          <p className="text-center font-mono text-[10px] leading-snug text-brand-300/80">
-            {t.controls.runHint}
-          </p>
-        )}
 
         {autoRun && canLaunch && countdown > 0 && (
           <div className="flex items-center gap-2 px-1">
@@ -235,6 +265,7 @@ export default function ControlPanel({ onOpenCustomize, onOpenSettings, onOpenAc
         </button>
 
         <div className={`${moreOpen ? "flex" : "hidden"} flex-col gap-2 sm:gap-2.5 md:flex`}>
+          <Contracts className="md:hidden" />
           <div className="grid grid-cols-2 gap-1.5">
             <button
               onClick={() => {
@@ -250,7 +281,7 @@ export default function ControlPanel({ onOpenCustomize, onOpenSettings, onOpenAc
                 <span className="block text-[10px] font-bold uppercase leading-tight tracking-wide">
                   {t.controls.autoRun}
                 </span>
-                <span className={`font-mono text-[9px] ${autoRun ? "text-brand-300" : "text-slate-500"}`}>
+                <span className={`mt-1 block font-mono text-[9px] leading-none ${autoRun ? "text-brand-300" : "text-slate-500"}`}>
                   {autoRun ? t.controls.on : t.controls.off}
                 </span>
               </span>
@@ -269,7 +300,7 @@ export default function ControlPanel({ onOpenCustomize, onOpenSettings, onOpenAc
                 <span className="block text-[10px] font-bold uppercase leading-tight tracking-wide">
                   {t.controls.autoToken}
                 </span>
-                <span className={`font-mono text-[9px] ${autoToken ? "text-yellow-300" : "text-slate-500"}`}>
+                <span className={`mt-1 block font-mono text-[9px] leading-none ${autoToken ? "text-yellow-300" : "text-slate-500"}`}>
                   {autoToken ? t.controls.on : t.controls.off}
                 </span>
               </span>
@@ -277,7 +308,7 @@ export default function ControlPanel({ onOpenCustomize, onOpenSettings, onOpenAc
           </div>
 
           {/* Primary navigation: four keycaps. */}
-          <div className="well grid grid-cols-4 gap-1.5 p-1.5 md:grid-cols-2">
+          <div className="well grid grid-cols-4 gap-1.5 p-1.5 md:grid-cols-2 md:[@media(max-height:800px)]:grid-cols-4">
             {navKeys.map((k) => {
               const I = k.icon;
               return (
@@ -291,10 +322,15 @@ export default function ControlPanel({ onOpenCustomize, onOpenSettings, onOpenAc
                   }}
                   aria-label={k.label}
                   title={k.label}
-                  className={`key ${k.accent ? "key-gold" : ""} min-h-[52px] min-w-0 flex-col gap-1 px-1 py-1.5 text-[9px] sm:text-[10px] md:min-h-[58px]`}
+                  className={`key relative min-h-[52px] min-w-0 flex-col gap-1 px-1 py-1.5 text-[9px] sm:text-[10px] md:min-h-[58px] md:[@media(max-height:800px)]:min-h-[44px]`}
                 >
                   <I size={19} strokeWidth={ICON_STROKE} aria-hidden />
-                  <span className="max-w-full truncate leading-none">{k.label}</span>
+                  <span className="max-w-full truncate leading-none md:[@media(max-height:800px)]:hidden">{k.label}</span>
+                  {!!k.badge && (
+                    <span className="absolute right-1.5 top-1.5 min-w-[16px] rounded-full bg-emerald-400 px-1 text-center font-mono text-[9px] font-bold leading-4 text-slate-950">
+                      {k.badge}
+                    </span>
+                  )}
                 </button>
               );
             })}

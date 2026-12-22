@@ -19,7 +19,6 @@ export function createEngine(width: number, height: number): EngineHandle {
     velocityIterations: 8,
   });
   const runner = Matter.Runner.create({
-    isFixed: true,
     delta: 1000 / 60,
   });
   Matter.Runner.run(runner, engine);

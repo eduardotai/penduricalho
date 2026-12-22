@@ -57,6 +57,23 @@ import {
   Link2,
   Footprints,
   Magnet,
+  Bomb,
+  Cable,
+  Compass,
+  CalendarDays,
+  FerrisWheel,
+  Hammer,
+  Landmark,
+  Moon,
+  Music,
+  PlugZap,
+  Satellite,
+  ScrollText,
+  Signature,
+  Snowflake,
+  Spool,
+  Target,
+  Thermometer,
 } from "lucide-react";
 
 export type IconComponent = ComponentType<LucideProps>;
@@ -129,6 +146,24 @@ export const ACHIEVEMENT_ICONS: Record<string, IconComponent> = {
   "set-collector": Layers,
   moonwalker: Footprints,
   "storm-chaser": Magnet,
+  "perfect-form": Target,
+  "metronome-soul": Music,
+  "glass-breaker": Bomb,
+  "chain-reaction": Link2,
+  "first-fever": Thermometer,
+  "fever-dream": Flame,
+  "fine-dealer": ScrollText,
+  "master-contractor": Signature,
+  "guild-legend": Landmark,
+  "first-melt": Hammer,
+  "cog-wheeler": Cog,
+  "frequent-flyer": FerrisWheel,
+  "big-payday": Coins,
+  "engine-room": Factory,
+  "grid-operator": PlugZap,
+  "star-forge": Star,
+  pyromaniac: Bomb,
+  "heat-death": Snowflake,
 };
 
 export const GENERATOR_ICONS: Record<string, IconComponent> = {
@@ -140,6 +175,10 @@ export const GENERATOR_ICONS: Record<string, IconComponent> = {
   "torsion-spring": Wind,
   "gravity-well": CircleDot,
   "perpetual-arc": InfinityIcon,
+  "tidal-engine": Waves,
+  "orbital-crane": Satellite,
+  "dark-pendulum": Moon,
+  "time-loom": Spool,
 };
 
 export const CLICK_UPGRADE_ICONS: Record<string, IconComponent> = {
@@ -148,11 +187,16 @@ export const CLICK_UPGRADE_ICONS: Record<string, IconComponent> = {
   "double-tap": MousePointerClick,
   "arc-resonance": Waves,
   "momentum-condenser": BatteryCharging,
+  "drive-belt": Repeat,
+  "long-stroke": Gauge,
+  "arena-coupling": Cable,
 };
 
 export const GLOBAL_UPGRADE_ICONS: Record<string, IconComponent> = {
   "global-x2": Rocket,
   "global-x3": Cog,
+  "global-x3b": Compass,
+  "global-x4": CalendarDays,
 };
 
 export type IconKind = "achievement" | "generator" | "clickUpgrade" | "globalUpgrade";

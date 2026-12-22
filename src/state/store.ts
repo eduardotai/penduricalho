@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { ActiveModifier, ItemKind, PersistentBonus, Stats } from "../types";
+import type { ActiveModifier, ItemKind, PersistentBonus, Stats, UnlockGate } from "../types";
 import {
   STARTER_PENDULUM_ID,
   PENDULUM_MAP,
@@ -41,6 +41,25 @@ import {
   getAllAchievementProgress,
 } from "../data/achievements";
 import { bulkLevelUpCost } from "../game/levels";
+import { gameSaveStorage } from "./saveStorage";
+import {
+  cogsAvailable,
+  nextPerkCost,
+  normalizePerks,
+  perkEffects,
+  type PerkId,
+  type PerkLevels,
+} from "../data/perks";
+import {
+  CONTRACT_TUNING,
+  advanceContract,
+  contractPay,
+  normalizeContracts,
+  rollContract,
+  starterContracts,
+  type Contract,
+  type ContractKind,
+} from "../data/contracts";
 import { GENERATORS, GENERATOR_MAP } from "../data/generators";
 import {
   CLICK_UPGRADE_MAP,
@@ -48,12 +67,13 @@ import {
 } from "../data/clickUpgrades";
 import {
   CLICKER_TUNING,
+  bulkGeneratorCost,
   clickUpgradeCost,
   clickUpgradeMultFromLevels,
   computeClickGain,
   computeRunBurstMult,
   computeTotalCps,
-  generatorCost,
+  maxAffordableGenerators,
   meetsUnlock,
   workshopSynergyMult,
 } from "../game/clickerEconomy";
@@ -77,6 +97,24 @@ interface Equipped {
 interface ComboState {
   count: number;
   lastHitAt: number;
+}
+
+/** What happened during the live run (reset at launch, never persisted). */
+export interface RunStats {
+  hits: number;
+  bestCombo: number;
+  perfects: number;
+  specials: number;
+  fevers: number;
+}
+
+const emptyRunStats: RunStats = { hits: 0, bestCombo: 0, perfects: 0, specials: 0, fevers: 0 };
+
+/** Report card of the run that just ended (transient; `seq` re-triggers it). */
+export interface RunReport extends RunStats {
+  momentum: number;
+  isBest: boolean;
+  seq: number;
 }
 
 interface ClickComboState {
@@ -157,7 +195,7 @@ export interface GameState {
    * Transient driver for the achievement toast (like lastIdleReport).
    * `seq` bumps to force React re-render / show animation even if same id re-unlocked (rare).
    */
-  lastAchievementUnlock: { id: string; seq: number } | null;
+  lastAchievementUnlock: { id: string; ids: string[]; seq: number } | null;
 
   // -------------------------------------------------------------------------
   // Per-item levels (Cookie Clicker–style grind loop)
@@ -212,14 +250,39 @@ export interface GameState {
   prestigeLifetimeMomentum: number;
   /** Global income upgrades owned this cycle (v26); reset by prestige. */
   globalUpgrades: string[];
+  /** Cog perks (v27): permanent, survive prestige. */
+  perks: PerkLevels;
+  /** Contracts (v27): the live hand, how many were ever finished, next free swap. */
+  contracts: Contract[];
+  contractsDone: number;
+  contractSwapAt: number;
+  /** Lifetime counters (v27), kept through prestige. */
+  totalPerfects: number;
+  totalSpecials: number;
+  totalFevers: number;
+  /** Transient: the live run's tally, the last run's report card, last payout. */
+  runStats: RunStats;
+  lastRunReport: RunReport | null;
+  lastContractPay: { kind: ContractKind; momentum: number; golden: boolean; seq: number } | null;
 
-  addMomentum: (n: number) => void;
+  /** `countsForRun: false` keeps income that isn't from the arena out of the run tally. */
+  addMomentum: (n: number, countsForRun?: boolean) => void;
+  /** Report gameplay progress: lifetime counters, run stats and contracts. */
+  track: (kind: ContractKind, amount?: number) => void;
+  /** Trade one contract for a new one (cooldown-limited). */
+  swapContract: (id: number, now: number) => boolean;
+  buyPerk: (id: PerkId) => boolean;
+  /** Add combo stacks outright (Star orbs) and restart the combo timer. */
+  boostCombo: (stacks: number, now: number) => void;
+  /** Restart the combo timer without a hit (PERFECT pulses). */
+  refreshCombo: (now: number) => void;
   registerClick: (now: number) => number;
   /** Workshop pump / click (Plan C): dedicated button in WorkshopPanel is the primary active earner.
    *  Pure workshop action. No canvas coupling, no auto-arming of runs.
    */
   cookiePump: () => number;
-  buyGenerator: (id: string) => boolean;
+  /** Buy `count` copies (all or nothing), or as many as affordable with "max". */
+  buyGenerator: (id: string, count?: number | "max") => boolean;
   buyClickUpgrade: (id: string) => boolean;
   recomputeWorkshop: () => void;
   decayClickCombo: (now: number) => void;
@@ -461,13 +524,28 @@ const initialStats: Stats = {
 };
 
 function workshopSnapshot(s: GameState) {
-  const { clickMult, workshopMult, extraBaseClick } = clickUpgradeMultFromLevels(
-    s.clickUpgradeLevels,
-    CLICK_UPGRADE_EFFECTS
-  );
+  const up = clickUpgradeMultFromLevels(s.clickUpgradeLevels, CLICK_UPGRADE_EFFECTS);
   const cachedTotalCps =
-    computeTotalCps(s.generatorCounts, GENERATORS, workshopMult) * globalIncomeMult(s);
-  return { clickMult, workshopMult, extraBaseClick, cachedTotalCps };
+    computeTotalCps(s.generatorCounts, GENERATORS, up.workshopMult) *
+    perkEffects(s.perks).cpsMult *
+    globalIncomeMult(s);
+  return { ...up, cachedTotalCps };
+}
+
+/** Run counters that every way of closing a run shares. */
+function closeRun(s: GameState): Partial<GameState> {
+  if (!s.isRunning) return {};
+  const isBest = s.runMomentum > s.bestRunMomentum;
+  return {
+    totalRuns: s.totalRuns + 1,
+    bestRunMomentum: Math.max(s.bestRunMomentum, s.runMomentum),
+    lastRunReport: {
+      ...s.runStats,
+      momentum: s.runMomentum,
+      isBest: isBest && s.totalRuns > 0,
+      seq: (s.lastRunReport?.seq ?? 0) + 1,
+    },
+  };
 }
 
 // The single offline/idle rate the HUD and away-earnings read: workshop CPS
@@ -561,8 +639,17 @@ function getCost(kind: ItemKind, id: string): number | null {
   return null;
 }
 
+function getUnlock(kind: ItemKind, id: string): UnlockGate | undefined {
+  if (kind === "pendulum") return PENDULUM_MAP.get(id)?.unlock;
+  if (kind === "attachment") return ATTACHMENT_MAP.get(id)?.unlock;
+  if (kind === "site") return SITE_MAP.get(id)?.unlock;
+  if (kind === "skin") return SKIN_MAP.get(id)?.unlock;
+  if (kind === "shape") return SHAPE_MAP.get(id)?.unlock;
+  return undefined;
+}
+
 /** Persisted save schema version. Bump with a `version < N` step in migrateSave. */
-export const SAVE_VERSION = 26;
+export const SAVE_VERSION = 27;
 
 /** Persisted-save migration (exported for tests). Never delete old steps. */
 export function migrateSave(persisted: unknown, version: number): unknown {
@@ -586,6 +673,17 @@ export function migrateSave(persisted: unknown, version: number): unknown {
   // Global income upgrades (v26): none owned yet.
   if (version < 26 && !Array.isArray(state.globalUpgrades)) {
     state.globalUpgrades = [];
+  }
+
+  // Cog perks, contracts and lifetime feat counters (v27). Persistent buffs are
+  // now saved as remaining time (see partialize / mergeSave): the old records
+  // hold page-relative timestamps that mean nothing after a reload.
+  if (version < 27) {
+    state.perks = {};
+    state.contracts = [];
+    for (const k of ["contractsDone", "contractSwapAt", "totalPerfects", "totalSpecials", "totalFevers"]) {
+      state[k] = 0;
+    }
   }
 
   // Plan C separation cleanup (v23): remove legacy hybrid "bob is the cookie" transients.
@@ -753,15 +851,48 @@ export function migrateSave(persisted: unknown, version: number): unknown {
   return normalizeCosmeticState({ ...state, audio: mergedAudio });
 }
 
+/** Shape of a buff in the save: buffs run on the page clock, so only time left is portable. */
+interface SavedBonus {
+  defId: string;
+  remainingMs: number;
+}
+
+function saveBonuses(bonuses: PersistentBonus[]): SavedBonus[] {
+  const now = performance.now();
+  return bonuses
+    .filter((b) => b.expiresAt > now)
+    .map((b) => ({ defId: b.defId, remainingMs: Math.round(b.expiresAt - now) }));
+}
+
+function restoreBonuses(saved: unknown): PersistentBonus[] {
+  if (!Array.isArray(saved)) return [];
+  const now = performance.now();
+  return clampPersistentBonuses(
+    (saved as Partial<SavedBonus>[])
+      .filter((b) => typeof b?.remainingMs === "number" && MODIFIER_MAP.has(b.defId ?? ""))
+      .map((b) => ({ defId: b.defId!, expiresAt: now + b.remainingMs! })),
+    now
+  );
+}
+
 /** Persisted-save merge onto the fresh state (exported for tests). */
 export function mergeSave(persistedState: unknown, currentState: GameState): GameState {
   const persisted = persistedState as Partial<GameState>;
   const current = currentState;
   const owned = { ...current.owned, ...persisted.owned };
   const equipped = { ...current.equipped, ...persisted.equipped };
+  // Never let a corrupt number (NaN / null from JSON) into the bank.
+  const num = (v: unknown, fallback = 0) =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : fallback;
+  const contractsDone = Math.floor(num(persisted.contractsDone));
   return normalizeCosmeticState({
     ...current,
     ...persisted,
+    momentum: num(persisted.momentum, current.momentum),
+    persistentBonuses: restoreBonuses(persisted.persistentBonuses),
+    perks: normalizePerks(persisted.perks),
+    contractsDone,
+    contracts: normalizeContracts(persisted.contracts, contractsDone),
     owned,
     equipped,
   } as unknown as Record<string, unknown>) as unknown as GameState;
@@ -822,6 +953,16 @@ export const useGameStore = create<GameState>()(
       prestigeCount: 0,
       prestigeLifetimeMomentum: 0,
       globalUpgrades: [],
+      perks: {},
+      contracts: starterContracts(),
+      contractsDone: 0,
+      contractSwapAt: 0,
+      totalPerfects: 0,
+      totalSpecials: 0,
+      totalFevers: 0,
+      runStats: emptyRunStats,
+      lastRunReport: null,
+      lastContractPay: null,
 
       // Achievements (new in v20)
       unlockedAchievements: {},
@@ -830,12 +971,91 @@ export const useGameStore = create<GameState>()(
       lastAchievementUnlock: null,
       itemLevels: {},
 
-      addMomentum: (n) =>
+      addMomentum: (n, countsForRun = true) =>
         set((s) => ({
           momentum: s.momentum + n,
-          runMomentum: s.isRunning ? s.runMomentum + n : s.runMomentum,
+          runMomentum: s.isRunning && countsForRun ? s.runMomentum + n : s.runMomentum,
           stats: { ...s.stats, totalMomentum: s.stats.totalMomentum + n },
         })),
+
+      track: (kind, amount = 1) => {
+        set((s) => {
+          const next: Partial<GameState> = {};
+          if (kind === "perfects") {
+            next.totalPerfects = s.totalPerfects + amount;
+            next.runStats = { ...s.runStats, perfects: s.runStats.perfects + amount };
+          } else if (kind === "specials") {
+            next.totalSpecials = s.totalSpecials + amount;
+            next.runStats = { ...s.runStats, specials: s.runStats.specials + amount };
+          } else if (kind === "fevers") {
+            next.totalFevers = s.totalFevers + amount;
+            next.runStats = { ...s.runStats, fevers: s.runStats.fevers + amount };
+          }
+          const i = s.contracts.findIndex((c) => c.kind === kind);
+          if (i < 0) return Object.keys(next).length ? next : s;
+          const c = advanceContract(s.contracts[i], kind, amount);
+          if (c === s.contracts[i]) return Object.keys(next).length ? next : s;
+          const contracts = [...s.contracts];
+          contracts[i] = c;
+          next.contracts = contracts;
+          if (c.progress < c.target) return next;
+
+          // Finished: pay out and deal a new one into the same slot.
+          const done = s.contractsDone + 1;
+          const golden = done % CONTRACT_TUNING.goldenEvery === 0;
+          const pay = contractPay(kind, {
+            cps: s.cachedTotalCps,
+            bestRun: s.bestRunMomentum,
+            payMult: perkEffects(s.perks).contractPayMult,
+            globalMult: globalIncomeMult(s),
+          });
+          contracts[i] = rollContract(c.id + CONTRACT_TUNING.slots, done, contracts.map((x) => x.kind));
+          next.contractsDone = done;
+          next.momentum = s.momentum + pay;
+          next.stats = { ...s.stats, totalMomentum: s.stats.totalMomentum + pay };
+          if (golden) next.pendingGoldenTokens = s.pendingGoldenTokens + 1;
+          next.lastContractPay = {
+            kind,
+            momentum: pay,
+            golden,
+            seq: (s.lastContractPay?.seq ?? 0) + 1,
+          };
+          return next;
+        });
+      },
+
+      swapContract: (id, now) => {
+        const s = get();
+        const i = s.contracts.findIndex((c) => c.id === id);
+        if (i < 0 || now < s.contractSwapAt) return false;
+        const contracts = [...s.contracts];
+        contracts[i] = rollContract(id + CONTRACT_TUNING.slots, s.contractsDone, contracts.map((c) => c.kind));
+        set({ contracts, contractSwapAt: now + CONTRACT_TUNING.swapCooldownMs });
+        return true;
+      },
+
+      buyPerk: (id) => {
+        const s = get();
+        const cost = nextPerkCost(s.perks, id);
+        if (cost == null || cogsAvailable(s.prestigeCogs, s.perks) < cost) return false;
+        set((prev) => ({ perks: { ...prev.perks, [id]: (prev.perks[id] ?? 0) + 1 } }));
+        get().recomputeWorkshop();
+        get().checkAchievements();
+        return true;
+      },
+
+      boostCombo: (stacks, now) =>
+        set((s) => {
+          const count = s.combo.count + stacks;
+          return {
+            combo: { count, lastHitAt: now },
+            stats: { ...s.stats, bestCombo: Math.max(s.stats.bestCombo, count) },
+            runStats: { ...s.runStats, bestCombo: Math.max(s.runStats.bestCombo, count) },
+          };
+        }),
+
+      refreshCombo: (now) =>
+        set((s) => (s.combo.count > 0 ? { combo: { ...s.combo, lastHitAt: now } } : s)),
 
       recomputeWorkshop: () =>
         set((s) => {
@@ -883,17 +1103,15 @@ export const useGameStore = create<GameState>()(
       cookiePump: () => {
         const now = Date.now();
         const gain = get().registerClick(now);
-        set((s) =>
-          s.runStalled
-            ? { lastCookieGain: gain, runStalled: false }
-            : { lastCookieGain: gain }
-        );
+        set({ lastCookieGain: gain });
+        get().track("pumps");
         return gain;
       },
 
       registerClick: (now) => {
         const s = get();
-        const { clickMult, extraBaseClick } = workshopSnapshot(s);
+        const { clickMult, workshopMult, extraBaseClick, cpsShare, chargeMult, cachedTotalCps } =
+          workshopSnapshot(s);
         const still = now - s.clickCombo.lastClickAt < CLICKER_TUNING.clickComboDecayMs;
         const stacks = Math.min(
           CLICKER_TUNING.clickComboMax,
@@ -902,7 +1120,8 @@ export const useGameStore = create<GameState>()(
         const gain = computeClickGain({
           baseClickPower: s.baseClickPower,
           clickUpgradeExtraBase: extraBaseClick,
-          clickMult,
+          clickMult: clickMult * workshopMult,
+          cpsBonus: cachedTotalCps * cpsShare,
           clickComboStacks: stacks,
           achievementCount: Object.keys(s.unlockedAchievements).length,
           isRunning: s.isRunning,
@@ -912,7 +1131,7 @@ export const useGameStore = create<GameState>()(
         });
         const charge = Math.min(
           CLICKER_TUNING.runChargeMax,
-          s.runCharge + CLICKER_TUNING.runChargePerClick
+          s.runCharge + CLICKER_TUNING.runChargePerClick * chargeMult
         );
         set({
           momentum: s.momentum + gain,
@@ -929,18 +1148,23 @@ export const useGameStore = create<GameState>()(
         return gain;
       },
 
-      buyGenerator: (id) => {
+      buyGenerator: (id, count = 1) => {
         const def = GENERATOR_MAP.get(id);
         if (!def) return false;
         const s = get();
         if (!meetsUnlock(def.unlock, s.stats)) return false;
         const owned = s.generatorCounts[id] ?? 0;
-        const cost = generatorCost(def.baseCost, def.costMult, owned);
+        const n =
+          count === "max"
+            ? maxAffordableGenerators(def.baseCost, def.costMult, owned, s.momentum)
+            : Math.max(1, Math.floor(count));
+        if (n < 1) return false;
+        const cost = bulkGeneratorCost(def.baseCost, def.costMult, owned, n);
         if (s.momentum < cost) return false;
         set((prev) => {
           const generatorCounts = {
             ...prev.generatorCounts,
-            [id]: (prev.generatorCounts[id] ?? 0) + 1,
+            [id]: (prev.generatorCounts[id] ?? 0) + n,
           };
           const { cachedTotalCps } = workshopSnapshot({
             ...prev,
@@ -954,10 +1178,11 @@ export const useGameStore = create<GameState>()(
             idleRatePerSec: combinedIdleRate(cachedTotalCps, prev.arenaIdleRatePerSec),
             stats: {
               ...prev.stats,
-              totalGenerators: prev.stats.totalGenerators + 1,
+              totalGenerators: prev.stats.totalGenerators + n,
             },
           };
         });
+        get().track("machines", n);
         get().checkAchievements();
         return true;
       },
@@ -987,7 +1212,7 @@ export const useGameStore = create<GameState>()(
         return true;
       },
 
-      registerHit: (points, now, comboWindowMs = COMBO_DECAY_MS) =>
+      registerHit: (points, now, comboWindowMs = COMBO_DECAY_MS) => {
         set((s) => {
           const stillInCombo = now - s.combo.lastHitAt < comboWindowMs;
           const newCount = stillInCombo ? s.combo.count + 1 : 1;
@@ -1002,8 +1227,18 @@ export const useGameStore = create<GameState>()(
               bestCombo,
             },
             combo: { count: newCount, lastHitAt: now },
+            runStats: {
+              ...s.runStats,
+              hits: s.runStats.hits + 1,
+              bestCombo: Math.max(s.runStats.bestCombo, newCount),
+            },
           };
-        }),
+        });
+        const s = get();
+        s.track("hits");
+        s.track("runHits", s.runStats.hits);
+        s.track("combo", s.combo.count);
+      },
 
       registerSwing: () =>
         set((s) => ({
@@ -1021,6 +1256,7 @@ export const useGameStore = create<GameState>()(
         const cost = getCost(kind, id);
         if (cost == null) return false;
         const s = get();
+        if (!meetsUnlock(getUnlock(kind, id), s.stats)) return false;
         const ownedList =
           kind === "pendulum"
             ? s.owned.pendulums
@@ -1079,7 +1315,10 @@ export const useGameStore = create<GameState>()(
           prestigeCount: prev.prestigeCount + 1,
           prestigeLifetimeMomentum: allTime,
           // --- resets: the economy of this cycle.
-          momentum: 0,
+          momentum: perkEffects(prev.perks).startMomentum,
+          contracts: normalizeContracts([], prev.contractsDone),
+          runStats: emptyRunStats,
+          lastRunReport: null,
           stats: initialStats,
           owned: initialOwned,
           equipped: initialEquipped,
@@ -1301,13 +1540,13 @@ export const useGameStore = create<GameState>()(
           return { combo: { count: 0, lastHitAt: s.combo.lastHitAt } };
         }),
 
-      startRun: () =>
+      startRun: () => {
+        const runsBefore = get().totalRuns;
         set((s) => {
           // The launch button is gated so this only fires when no run is
           // running, or when the current run is already stalled. In the latter
           // case we close out the previous run cleanly first so stats stay
           // accurate when the player triggers an early restart.
-          const closingPrevious = s.isRunning;
           // "Run Again" click means the player has either completed at least
           // one run, or is restarting a stalled run mid-flight. Both cases
           // show the "Run Again" label in the UI and both qualify for the
@@ -1320,27 +1559,30 @@ export const useGameStore = create<GameState>()(
           const burst = computeRunBurstMult(s.runCharge);
           const synergy = workshopSynergyMult(s.cachedTotalCps);
           return {
+            ...closeRun(s),
             isRunning: true,
             runStartId: s.runStartId + 1,
             runMomentum: 0,
+            runStats: emptyRunStats,
             combo: { count: 0, lastHitAt: 0 },
             runStalled: false,
-            totalRuns: closingPrevious ? s.totalRuns + 1 : s.totalRuns,
-            bestRunMomentum: closingPrevious
-              ? Math.max(s.bestRunMomentum, s.runMomentum)
-              : s.bestRunMomentum,
             guaranteedFirstDrop,
             guaranteedFirstBuff,
             activeRunBurstMult: burst,
             activeWorkshopSynergyMult: synergy,
             runCharge: 0,
           };
-        }),
+        });
+        const s = get();
+        if (s.totalRuns > runsBefore) s.track("runs");
+        s.checkAchievements();
+      },
 
-      hardEndRun: () =>
+      hardEndRun: () => {
+        const wasRunning = get().isRunning;
         set((s) => {
-          const closingPrevious = s.isRunning;
           return {
+            ...closeRun(s),
             activeModifiers: [],
             persistentBonuses: [],
             // Ready golden tokens survive a hard reset — spend them first if
@@ -1357,10 +1599,6 @@ export const useGameStore = create<GameState>()(
             runMomentum: 0,
             combo: { count: 0, lastHitAt: 0 },
             runStalled: true,
-            totalRuns: closingPrevious ? s.totalRuns + 1 : s.totalRuns,
-            bestRunMomentum: closingPrevious
-              ? Math.max(s.bestRunMomentum, s.runMomentum)
-              : s.bestRunMomentum,
             activeRunBurstMult: 1,
             activeWorkshopSynergyMult: 1,
             // Rebuild the arena from scratch, exactly like a fresh load: new
@@ -1372,13 +1610,16 @@ export const useGameStore = create<GameState>()(
             cameraPanX: CAMERA_PAN_X_DEFAULT,
             cameraPanY: CAMERA_PAN_Y_DEFAULT,
           };
-        }),
+        });
+        if (wasRunning) get().track("runs");
+        get().checkAchievements();
+      },
 
-      endRun: () =>
+      endRun: () => {
+        if (!get().isRunning) return;
         set((s) => ({
+          ...closeRun(s),
           isRunning: false,
-          totalRuns: s.totalRuns + 1,
-          bestRunMomentum: Math.max(s.bestRunMomentum, s.runMomentum),
           runStalled: true,
           // Drop any unused first-drop guarantee at end-of-run so an unhit
           // run never silently funnels its bonus into the next launch — the
@@ -1388,11 +1629,10 @@ export const useGameStore = create<GameState>()(
           guaranteedFirstBuff: false,
           activeRunBurstMult: 1,
           activeWorkshopSynergyMult: 1,
-        })),
-      // Run-count and best-run-momentum achievements are checked right after
-      // the numbers are committed (endRun is the cleanest single point).
-      // We call it from the *caller* of endRun in GameCanvas for timing, but
-      // having it here keeps the action self-contained for future callers.
+        }));
+        get().track("runs");
+        get().checkAchievements();
+      },
 
       markRunStalled: () =>
         set((s) => (s.runStalled ? s : { runStalled: true })),
@@ -1505,6 +1745,7 @@ export const useGameStore = create<GameState>()(
             },
             lastAchievementUnlock: {
               id,
+              ids: [id],
               seq: (s.lastAchievementUnlock?.seq ?? 0) + 1,
             },
           };
@@ -1522,6 +1763,11 @@ export const useGameStore = create<GameState>()(
             totalGoldenTokens: s.totalGoldenTokens,
             cachedTotalCps: s.cachedTotalCps,
             totalArcSurges: s.totalArcSurges,
+            totalPerfects: s.totalPerfects,
+            totalSpecials: s.totalSpecials,
+            totalFevers: s.totalFevers,
+            contractsDone: s.contractsDone,
+            prestigeCount: s.prestigeCount,
             unlocked: s.unlockedAchievements,
           };
           const progressMap = getAllAchievementProgress(snapshot);
@@ -1536,10 +1782,10 @@ export const useGameStore = create<GameState>()(
           if (!anyNew) return s;
           return {
             unlockedAchievements: { ...s.unlockedAchievements, ...newly },
-            // Only bump the toast driver for the *last* one discovered in this batch.
-            // The panel will still show all of them as newly unlocked.
+            // The toast queues the whole batch, one after the other.
             lastAchievementUnlock: {
               id: Object.keys(newly).pop()!,
+              ids: Object.keys(newly),
               seq: (s.lastAchievementUnlock?.seq ?? 0) + 1,
             },
           };
@@ -1666,10 +1912,22 @@ export const useGameStore = create<GameState>()(
           prestigeCount: 0,
           prestigeLifetimeMomentum: 0,
           globalUpgrades: [],
+          perks: {},
+          contracts: starterContracts(),
+          contractsDone: 0,
+          contractSwapAt: 0,
+          totalPerfects: 0,
+          totalSpecials: 0,
+          totalFevers: 0,
+          runStats: emptyRunStats,
+          lastRunReport: null,
+          lastContractPay: null,
+          lastCookieGain: 0,
         }),
     }),
     {
       name: "pendulum-clicker-save",
+      storage: gameSaveStorage,
       version: SAVE_VERSION,
       migrate: migrateSave,
       merge: (persistedState, currentState) => mergeSave(persistedState, currentState as GameState),
@@ -1684,8 +1942,9 @@ export const useGameStore = create<GameState>()(
         totalGoldenTokens: state.totalGoldenTokens,
         pendingGoldenTokens: state.pendingGoldenTokens,
         // Surviving cross-run bonuses persist with the rest of the save so
-        // a stack the player has built up isn't lost on reload.
-        persistentBonuses: state.persistentBonuses,
+        // a stack the player has built up isn't lost on reload (as time left:
+        // expiresAt is on this page's clock).
+        persistentBonuses: saveBonuses(state.persistentBonuses) as unknown as PersistentBonus[],
         audio: state.audio,
         cameraZoom: state.cameraZoom,
         autoRun: state.autoRun,
@@ -1715,6 +1974,13 @@ export const useGameStore = create<GameState>()(
         prestigeCount: state.prestigeCount,
         prestigeLifetimeMomentum: state.prestigeLifetimeMomentum,
         globalUpgrades: state.globalUpgrades,
+        perks: state.perks,
+        contracts: state.contracts,
+        contractsDone: state.contractsDone,
+        contractSwapAt: state.contractSwapAt,
+        totalPerfects: state.totalPerfects,
+        totalSpecials: state.totalSpecials,
+        totalFevers: state.totalFevers,
       }),
     }
   )

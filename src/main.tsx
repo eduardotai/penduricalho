@@ -17,7 +17,8 @@ import "./index.css";
 import { useGameStore } from "./state/store";
 import { applyTheme } from "./lib/applyTheme";
 import { setRenderTheme } from "./game/themes";
-import { startCloudSave } from "./state/cloudSave";
+import { onBeforeCloudRead, startCloudSave } from "./state/cloudSave";
+import { gameSaveStorage } from "./state/saveStorage";
 
 function syncTheme(id: string) {
   applyTheme(id);
@@ -37,4 +38,5 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
   </React.StrictMode>
 );
 
+onBeforeCloudRead(gameSaveStorage.flush);
 startCloudSave(STARTUP_SAVE_RAW);

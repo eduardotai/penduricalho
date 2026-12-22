@@ -16,6 +16,10 @@ const SKIES: Record<string, { top: string; mid: string; grid: string; sun: [stri
   "bumper-colosseum": { top: "#1f1202", mid: "#4a2a0a", grid: "#ffa23f", sun: ["#fff35c", "#ff8a3f"] },
   layers: { top: "#020f1f", mid: "#0a224a", grid: "#3fa2ff", sun: ["#5cf2ff", "#a23fff"] },
   "black-hole": { top: "#08020f", mid: "#1e0a3a", grid: "#a23fff", sun: ["#d65cff", "#5a3fff"] },
+  "moon-base": { top: "#060a1f", mid: "#1c1f4a", grid: "#9fb4ff", sun: ["#f2f5ff", "#8f9fff"] },
+  "conveyor-yard": { top: "#1f1602", mid: "#4a360a", grid: "#ffd23f", sun: ["#fff35c", "#ffb03f"] },
+  "magnet-storm": { top: "#1f0218", mid: "#4a0a3f", grid: "#ff3f9f", sun: ["#ff9fd8", "#c03fff"] },
+  "powder-works": { top: "#1f0604", mid: "#4a140a", grid: "#ff6a3f", sun: ["#ffe45c", "#ff3f3f"] },
 };
 
 const scanSlot = { key: "", canvas: null as HTMLCanvasElement | null };
