@@ -13,7 +13,8 @@ import {
 } from "../game/prestige";
 import { useLang, useT } from "../i18n";
 import Window from "./ui/Window";
-import { Lock, Sparkles } from "lucide-react";
+import { PERKS, cogsAvailable, nextPerkCost, perkLevel } from "../data/perks";
+import { Cog, Hammer, Lock, Sparkles } from "lucide-react";
 
 interface Props {
   open: boolean;
@@ -35,6 +36,9 @@ export default function Prestige({ open, onClose }: Props) {
   const cycle = useGameStore((s) => s.stats.totalMomentum);
   const isRunning = useGameStore((s) => s.isRunning);
   const prestige = useGameStore((s) => s.prestige);
+  const perks = useGameStore((s) => s.perks);
+  const buyPerk = useGameStore((s) => s.buyPerk);
+  const [tab, setTab] = useState<"forge" | "perks">("forge");
   const [confirming, setConfirming] = useState(false);
   const [doneMsg, setDoneMsg] = useState<string | null>(null);
 
@@ -47,6 +51,7 @@ export default function Prestige({ open, onClose }: Props) {
 
   if (!open) return null;
 
+  const free = cogsAvailable(cogs, perks);
   const allTime = allTimeMomentum(lifetime, cycle);
   const gain = prestigeGain(allTime, cogs);
   const allowed = canPrestige(allTime, cogs) && !isRunning;
@@ -66,7 +71,58 @@ export default function Prestige({ open, onClose }: Props) {
       closeLabel={p.close}
       sizeClass="sm:h-auto sm:max-h-[min(760px,92vh)] sm:max-w-xl"
       testId="prestige-dialog"
+      tabs={[
+        { id: "forge" as const, label: p.tabForge, icon: Hammer },
+        { id: "perks" as const, label: p.tabPerks, icon: Sparkles },
+      ]}
+      activeTab={tab}
+      onTab={setTab}
     >
+      {tab === "perks" ? (
+        <div data-testid="perks">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <p className="text-xs leading-relaxed text-slate-400">{cogs > 0 ? p.perksIntro : p.perksLocked}</p>
+            <span className="readout shrink-0 px-3 py-1.5 font-mono text-sm font-bold text-amber-300">
+              {p.cogsFree(free)}
+            </span>
+          </div>
+          <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {PERKS.map((perk) => {
+              const level = perkLevel(perks, perk.id);
+              const cost = nextPerkCost(perks, perk.id);
+              const can = cost != null && free >= cost;
+              return (
+                <li key={perk.id} className="card flex flex-col gap-1.5 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-display text-sm font-bold text-slate-50">{perk.name[lang]}</span>
+                    <span className="flex gap-1" aria-label={`${level}/${perk.costs.length}`}>
+                      {perk.costs.map((_, i) => (
+                        <span key={i} className={`led ${i < level ? "led-gold" : ""}`} aria-hidden />
+                      ))}
+                    </span>
+                  </div>
+                  <p className="flex-1 text-xs leading-relaxed text-slate-400">{perk.description[lang]}</p>
+                  <button
+                    type="button"
+                    disabled={!can}
+                    onClick={() => playGameSound(buyPerk(perk.id) ? "ui-buy" : "ui-error")}
+                    className={`key ${can ? "key-gold" : ""} min-h-[38px] w-full text-xs`}
+                  >
+                    {cost == null ? (
+                      p.perkMaxed
+                    ) : (
+                      <span className="flex items-center gap-1.5">
+                        <Cog size={14} strokeWidth={2} aria-hidden /> {cost}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ) : (
+        <>
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             <Stat label={p.cogs} value={cogs.toString()} accent />
@@ -148,6 +204,8 @@ export default function Prestige({ open, onClose }: Props) {
               {p.action(gain)}
             </button>
           )}
+        </>
+      )}
     </Window>
   );
 }

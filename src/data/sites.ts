@@ -162,6 +162,22 @@ export const SITES: SiteDef[] = [
     cost: 1_500_000,
     unlock: { stat: "totalMomentum", gte: 1_000_000 },
   },
+  {
+    id: "powder-works",
+    name: "Powder Works",
+    description:
+      "An old fireworks factory where nobody swept the floor. Special orbs turn up three times as often, so bombs set off bombs and one good hit can light the whole room.",
+    gravity: 1,
+    hitZoneCount: 170,
+    hitZoneRadius: ZONE_RADIUS,
+    background: "powder-works",
+    walls: "breakable",
+    cageScale: 1.3,
+    wallDurabilityMult: 0.5,
+    specialOrbMult: 3,
+    cost: 12_000_000,
+    unlock: { stat: "totalMomentum", gte: 10_000_000 },
+  },
 ];
 
 export const SITE_MAP = new Map(SITES.map((s) => [s.id, s]));

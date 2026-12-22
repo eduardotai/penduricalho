@@ -82,6 +82,26 @@ export const RIG_COMBOS: RigComboDef[] = [
     attachmentId: "carbon-rod",
     pointMult: 1.25,
   },
+  {
+    id: "tesla-coil",
+    name: "Tesla Coil",
+    description: "Dynamo Bob on the Spring Coil: +30% points and a 20% stronger launch.",
+    icon: "🌩️",
+    pendulumId: "dynamo-bob",
+    attachmentId: "spring-coil",
+    pointMult: 1.3,
+    kickMult: 1.2,
+  },
+  {
+    id: "controlled-demolition",
+    name: "Controlled Demolition",
+    description: "Demolition Bob on the Titan Cable: +25% points and 30% less rope wear.",
+    icon: "🧨",
+    pendulumId: "demolition-bob",
+    attachmentId: "titan-cable",
+    pointMult: 1.25,
+    drainMult: 0.7,
+  },
 ];
 
 export const RIG_COMBO_MAP = new Map(RIG_COMBOS.map((c) => [c.id, c]));

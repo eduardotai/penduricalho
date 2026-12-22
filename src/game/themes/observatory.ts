@@ -17,6 +17,10 @@ const SKIES: Record<string, { top: string; bottom: string; nebula: [string, stri
   "bumper-colosseum": { top: "#251a0c", bottom: "#070402", nebula: ["#d6994b", "#b84b4b"] },
   layers: { top: "#0a1f2a", bottom: "#02070a", nebula: ["#4bd6c4", "#4b6bd6"] },
   "black-hole": { top: "#0b0716", bottom: "#010003", nebula: ["#7b4bd6", "#4b2b8a"] },
+  "moon-base": { top: "#161c33", bottom: "#04060d", nebula: ["#8f9fd6", "#5b6b9f"] },
+  "conveyor-yard": { top: "#261d08", bottom: "#080502", nebula: ["#d6b04b", "#9f6b2f"] },
+  "magnet-storm": { top: "#2a0d26", bottom: "#090308", nebula: ["#d64ba0", "#7b4bd6"] },
+  "powder-works": { top: "#2c100b", bottom: "#090302", nebula: ["#e0603f", "#d6a04b"] },
 };
 
 const starSlot = { key: "", canvas: null as HTMLCanvasElement | null };

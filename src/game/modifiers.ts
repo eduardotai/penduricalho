@@ -60,6 +60,14 @@ function applyDefEffects(
   }
 }
 
+/** Stacked point buffs multiply freely up to here, then grow as a square root. */
+export const POINT_MULT_SOFT_CAP = 5;
+
+/** Four lucky buffs at once used to multiply to x20 and more; now that is about x10. */
+export function softenPointMult(mult: number): number {
+  return mult <= POINT_MULT_SOFT_CAP ? mult : POINT_MULT_SOFT_CAP * Math.sqrt(mult / POINT_MULT_SOFT_CAP);
+}
+
 export function aggregateEffects(
   active: ActiveModifier[],
   persistentBonuses: PersistentBonus[] = []
@@ -101,6 +109,7 @@ export function aggregateEffects(
       includeSpeedRamp: live,
     });
   }
+  eff.pointMult = softenPointMult(eff.pointMult);
   return eff;
 }
 

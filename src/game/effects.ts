@@ -1,5 +1,6 @@
 import type { Vec2 } from "../types";
 import { WORLD_SCALE } from "./worldConstants";
+import { formatNumber } from "../lib/formatNumber";
 
 /**
  * Effects are drawn in world space, which is WORLD_SCALE× the original
@@ -36,7 +37,13 @@ export interface FloatText {
   life: number;
   maxLife: number;
   color: string;
+  /** Font size relative to FLOAT_TEXT_FONT_SIZE. */
+  scale: number;
 }
+
+/** Long chains can pop dozens of orbs at once; older effects give way first. */
+const MAX_PARTICLES = 420;
+const MAX_FLOATS = 36;
 
 export interface EffectsState {
   particles: Particle[];
@@ -68,9 +75,19 @@ export function emitHit(
   state: EffectsState,
   at: Vec2,
   now: number,
-  options: { color: string; points: number; intensity?: number } = { color: "#fbbf24", points: 1 }
+  options: {
+    color: string;
+    /** 0 = no floating number. */
+    points: number;
+    /** Localised text for the number; defaults to the short English form. */
+    label?: string;
+    intensity?: number;
+    textScale?: number;
+    /** Screen shake in px. Off for ordinary pops: a constant wobble hides the big moments. */
+    shake?: number;
+  } = { color: "#fbbf24", points: 1 }
 ) {
-  const count = 12 + Math.floor((options.intensity ?? 1) * 6);
+  const count = 6 + Math.floor((options.intensity ?? 1) * 7);
   for (let i = 0; i < count; i++) {
     const angle = Math.random() * Math.PI * 2;
     const speed = E(1.5 + Math.random() * 3 * (options.intensity ?? 1));
@@ -85,15 +102,21 @@ export function emitHit(
       size: E(2 + Math.random() * 3),
     });
   }
-  state.floats.push({
-    x: at.x,
-    y: at.y - E(8),
-    value: `+${options.points}`,
-    vy: E(-0.35),
-    life: 0,
-    maxLife: 700,
-    color: options.color,
-  });
+  if (state.particles.length > MAX_PARTICLES) {
+    state.particles.splice(0, state.particles.length - MAX_PARTICLES);
+  }
+  if (options.points > 0) {
+    pushFloat(state, {
+      x: at.x,
+      y: at.y - E(8),
+      value: options.label ?? `+${formatNumber(options.points)}`,
+      vy: E(-0.35),
+      life: 0,
+      maxLife: 700,
+      color: options.color,
+      scale: options.textScale ?? 1,
+    });
+  }
   state.hitFlashes.push({
     x: at.x,
     y: at.y,
@@ -101,20 +124,46 @@ export function emitHit(
     until: now + 220,
     color: options.color,
   });
-  triggerShake(state, 4 + (options.intensity ?? 1) * 2, 180, now);
+  if (options.shake) triggerShake(state, options.shake, 200, now);
 }
 
-export function emitManeuver(state: EffectsState, at: Vec2, label: string, now: number) {
-  state.floats.push({
+function pushFloat(state: EffectsState, f: FloatText) {
+  state.floats.push(f);
+  if (state.floats.length > MAX_FLOATS) state.floats.splice(0, state.floats.length - MAX_FLOATS);
+}
+
+export function emitManeuver(
+  state: EffectsState,
+  at: Vec2,
+  label: string,
+  now: number,
+  opts: { color?: string; scale?: number; shake?: number } = {}
+) {
+  // Labels born at the same spot in the same moment stack upward instead of
+  // printing over each other.
+  const scale = opts.scale ?? 1;
+  let y = at.y - E(16);
+  for (let i = 0; i < 6; i++) {
+    const clash = state.floats.find(
+      (f) =>
+        f.life < 700 &&
+        Math.abs(f.y - y) < E(9) * (f.scale + scale) &&
+        Math.abs(f.x - at.x) < E(60) * (f.scale + scale)
+    );
+    if (!clash) break;
+    y = clash.y - E(10) * (clash.scale + scale);
+  }
+  pushFloat(state, {
     x: at.x,
-    y: at.y - E(16),
+    y,
     value: label,
-    vy: E(-0.5),
+    vy: E(-0.4),
     life: 0,
     maxLife: 1100,
-    color: "#fde68a",
+    color: opts.color ?? "#fde68a",
+    scale,
   });
-  triggerShake(state, 5, 220, now);
+  if (opts.shake) triggerShake(state, opts.shake, 240, now);
 }
 
 export function triggerShake(state: EffectsState, magnitude: number, durationMs: number, now: number) {

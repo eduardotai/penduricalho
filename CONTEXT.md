@@ -24,6 +24,9 @@ This is a **physics-driven idle clicker** built on real Matter.js simulation, no
 | Change what persists or idle/offline earnings    | `state/CONTEXT.md` + store.ts |
 | Workshop clicks, generators, Arc Surge, CPS     | `state/clickerEngine.ts` + `game/clickerEconomy.ts` + `components/WorkshopPanel.tsx` |
 | Change UI layout or add a new panel              | `components/CONTEXT.md` (the thin parts) |
+| Pulse, combo tiers, Fever                        | `game/pulse.ts`, `game/comboTiers.ts` → `firePulse` / `feedFever` in GameCanvas |
+| Special orbs                                     | `game/orbs.ts` (odds, tuning), `game/orbSprites.ts` → `triggerOrb` in GameCanvas |
+| Contracts, Cog perks                             | `data/contracts.ts`, `data/perks.ts` → `track` / `buyPerk` in store.ts |
 | Add or change sounds                             | `audio/CONTEXT.md` |
 | Understand the entire 60fps game loop            | `components/CONTEXT.md` + `game/CONTEXT.md` |
 

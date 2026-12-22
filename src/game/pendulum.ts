@@ -201,7 +201,7 @@ export function buildPendulum(
         {
           label: `bob-${i}`,
           density: 0.001 * baseMass * weightScale,
-          frictionAir: 0.005,
+          frictionAir: 0.0032,
           restitution: 0.3,
           collisionFilter: { category: COLLISION.BOB },
         }
@@ -221,7 +221,7 @@ export function buildPendulum(
       {
         label: "bob-0",
         density: 0.001 * baseMass * weightScale,
-        frictionAir: 0.005,
+        frictionAir: 0.0032,
         restitution: 0.3,
         collisionFilter: { category: COLLISION.BOB },
       }
@@ -289,7 +289,7 @@ export function buildPendulum(
     const tipBob = Matter.Bodies.circle(anchor.x, anchor.y + totalRopeLength, radius, {
       label: `bob-${pendulum.bobCount - 1}`,
       density: 0.001 * pendulum.weight * weightScale,
-      frictionAir: 0.005,
+      frictionAir: 0.0032,
       restitution: 0.3,
       collisionFilter: { category: COLLISION.BOB },
     });

@@ -1,4 +1,5 @@
 import { useGameStore } from "./store";
+import { gameSaveStorage } from "./saveStorage";
 
 // ---------------------------------------------------------------------------
 // Idle / background accrual engine
@@ -224,6 +225,7 @@ export function startIdleEngine(): () => void {
       creditedMs = total;
     }
     store.getState().touchActive(now());
+    gameSaveStorage.flush();
   }
 
   // --- Offline-on-load reconcile --------------------------------------------

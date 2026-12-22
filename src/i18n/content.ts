@@ -13,7 +13,9 @@ export type ContentCategory =
   | "modifier"
   | "token"
   | "maneuver"
-  | "combo";
+  | "combo"
+  | "generator"
+  | "clickUpgrade";
 
 type Entry = { name: string; description: string };
 type CategoryDict = Record<string, Entry>;
@@ -21,6 +23,16 @@ type ContentDict = Record<ContentCategory, CategoryDict>;
 
 const ptContent: ContentDict = {
   pendulum: {
+    "dynamo-bob": {
+      name: "Bob Dínamo",
+      description:
+        "Acumula estática enquanto balança. A cada 4 acertos solta um raio que salta por 6 orbes.",
+    },
+    "demolition-bob": {
+      name: "Bob Demolidor",
+      description:
+        "Carregado de explosivos. A cada 6 acertos explode como uma orbe Bomba e limpa tudo em volta.",
+    },
     "wooden-bob": {
       name: "Bob de Madeira",
       description:
@@ -268,6 +280,35 @@ const ptContent: ContentDict = {
       description:
         "Uma arena carregada onde o próprio ar é magnético. A cada poucos segundos um pulso puxa as orbs e drops próximos para o bob. Acerte o tempo dos loops para o pulso te entregar uma multidão. O medidor conta até o próximo pulso.",
     },
+    "powder-works": {
+      name: "Fábrica de Pólvora",
+      description:
+        "Uma velha fábrica de fogos onde ninguém varreu o chão. Orbes especiais aparecem três vezes mais: bombas detonam bombas e um bom acerto acende o salão inteiro.",
+    },
+  },
+  generator: {
+    "wind-up-key": { name: "Chave de Corda", description: "Uma manivelinha que nunca para de tiquetaquear." },
+    "counterweight": { name: "Contrapeso", description: "A gravidade faz o trabalho pesado." },
+    "escapement": { name: "Escapamento", description: "Dente por dente, o momentum escapa." },
+    "flywheel": { name: "Volante de Inércia", description: "Gire uma vez, ganhe para sempre." },
+    "clockwork": { name: "Mecanismo de Relógio", description: "Engrenagens de latão sussurram ganhos constantes." },
+    "torsion-spring": { name: "Mola de Torção", description: "Apertada até o limite de torque passivo." },
+    "gravity-well": { name: "Poço Gravitacional", description: "Curva o espaço e o seu saldo." },
+    "perpetual-arc": { name: "Arco Perpétuo", description: "A oficina sonha em balanços infinitos." },
+    "tidal-engine": { name: "Motor de Maré", description: "Pega emprestado o balanço da própria lua." },
+    "orbital-crane": { name: "Guindaste Orbital", description: "Um pêndulo com um planeta de pivô." },
+    "dark-pendulum": { name: "Pêndulo Escuro", description: "Ninguém o vê se mexer. O livro-caixa vê." },
+    "time-loom": { name: "Tear do Tempo", description: "Tece os balanços de ontem nos de hoje." },
+  },
+  clickUpgrade: {
+    "reinforced-finger": { name: "Dedo Reforçado", description: "+1 de Momentum por bombeada." },
+    "grip-tape": { name: "Fita Antiderrapante", description: "×1,5 na força da bombeada." },
+    "double-tap": { name: "Toque Duplo", description: "×2 na força da bombeada." },
+    "drive-belt": { name: "Correia de Transmissão", description: "Cada bombeada também rende +2% da sua renda passiva por segundo." },
+    "long-stroke": { name: "Curso Longo", description: "+50% de Carga da rodada por bombeada." },
+    "arena-coupling": { name: "Acoplamento da Arena", description: "+15% em cada acerto na arena." },
+    "arc-resonance": { name: "Ressonância de Arco", description: "×1,25 em toda a renda da oficina, bombeadas incluídas." },
+    "momentum-condenser": { name: "Condensador de Momentum", description: "×1,25 em toda a renda da oficina, bombeadas incluídas." },
   },
   shape: {
     "classic-sphere": {
@@ -568,6 +609,8 @@ const ptContent: ContentDict = {
     },
   },
   combo: {
+    "tesla-coil": { name: "Bobina de Tesla", description: "Bob Dínamo na Mola Espiral: +30% de pontos e lançamento 20% mais forte." },
+    "controlled-demolition": { name: "Demolição Controlada", description: "Bob Demolidor no Cabo Titã: +25% de pontos e 30% menos desgaste da corda." },
     nunchaku: { name: "Nunchaku", description: "Bob Duplo na Corrente Pesada: +35% de pontos." },
     javelin: { name: "Dardo", description: "Bob Perfurador na Haste de Ferro: +40% de pontos." },
     slingshot: { name: "Estilingue", description: "Bob Foguete na Mola Espiral: +30% de pontos e lançamento 25% mais forte." },

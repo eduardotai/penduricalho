@@ -1,15 +1,13 @@
 import { useState, useEffect, useRef } from "react";
-import { Analytics } from "@vercel/analytics/react";
 import GameCanvas from "./components/GameCanvas";
 import HUD, { HUDStats } from "./components/HUD";
 import Customize from "./components/Customize";
 import Settings from "./components/Settings";
 import Tutorial from "./components/Tutorial";
 import ControlPanel from "./components/ControlPanel";
-import IdleToast from "./components/IdleToast";
+import Toasts from "./components/Toasts";
 import Achievements from "./components/Achievements";
 import Prestige from "./components/Prestige";
-import AchievementToast from "./components/AchievementToast";
 import { AudioManager } from "./audio/AudioManager";
 import { playGameSound } from "./audio/soundMap";
 import { useGameStore } from "./state/store";
@@ -241,7 +239,7 @@ export default function App() {
           md:inset-y-0 md:right-auto md:w-80 md:max-w-[min(20rem,calc(100%-2rem))] md:justify-start md:overflow-y-auto md:p-6"
       >
         <div className="pointer-events-none max-h-[38dvh] max-w-[11rem] min-h-0 shrink overflow-y-auto overscroll-contain sm:max-h-[42dvh] sm:max-w-[min(20rem,calc(100%-1rem))] md:max-h-none md:max-w-none md:flex-1 md:shrink md:pb-4">
-          <HUDStats />
+          <HUDStats onOpenShop={openCustomize} />
         </div>
         <div className="pointer-events-none flex min-h-0 flex-1 flex-col justify-end gap-2 overflow-y-auto md:gap-3 md:overflow-visible">
           {WORKSHOP_CLICKER_ENABLED && (
@@ -336,7 +334,7 @@ export default function App() {
           )}
         </>
       )}
-      <HUD buffsBottomOffset={buffsBottomOffset} />
+      <HUD buffsBottomOffset={buffsBottomOffset} workshopOpen={workshopOpen} />
       </>}
       <Customize open={customizeOpen} onClose={closeCustomize} />
       <Settings open={settingsOpen} onClose={closeSettings} onOpenTutorial={openTutorial} />
@@ -356,10 +354,8 @@ export default function App() {
         }}
       />
       {!titleOpen && <>
-      <AchievementToast />
-      <IdleToast />
+      <Toasts workshopOpen={workshopOpen} />
       </>}
-      <Analytics />
     </div>
   );
 }

@@ -116,7 +116,9 @@ import {
   generateHitZones,
   regenerateHitZones,
   relocateZone,
+  setZoneOrb,
   spawnExtraZones,
+  sweptCircleHit,
   type HitZoneField,
   type HitZoneHandle,
 } from "../game/hitZones";
@@ -142,8 +144,11 @@ import { playGameSound } from "../audio/soundMap";
 import {
   applyShake,
   drawEffects,
+  drawFeverFrame,
   drawHitZones,
+  drawMotionTrail,
   drawPendulum,
+  drawPerfectWindow,
   drawScreenBackdrop,
   drawSiteAnchor,
   drawTokens,
@@ -192,6 +197,25 @@ import {
   tickEffects,
 } from "../game/effects";
 import { itemScoreMult } from "../game/levels";
+import { formatNumber } from "../lib/formatNumber";
+import { clickUpgradeMultFromLevels, CLICKER_TUNING } from "../game/clickerEconomy";
+import { comboMilestoneBonus, comboScoreMult, comboTier, addFever, createFever, feverNeed, isFever, resetFeverRun, FEVER } from "../game/comboTiers";
+import {
+  PULSE,
+  angleFromBottom,
+  canPulse,
+  createPulse,
+  dashVelocity,
+  isPerfectPulse,
+  pulseVelocity,
+  rechargePulse,
+} from "../game/pulse";
+import { ORB_MAP, ORB_TUNING, rollOrbKind, specialOrbChance, type OrbKind } from "../game/orbs";
+import { perkEffects } from "../data/perks";
+import { CLICK_UPGRADES } from "../data/clickUpgrades";
+import { publishRunFx, useRunFx } from "../state/runFx";
+import { primaryAction } from "../state/primaryAction";
+import { useUiPrefs } from "../state/uiPrefs";
 import { useT, useLang, locName } from "../i18n";
 
 const RUN_END_SPEED_THRESHOLD = 0.45;
@@ -206,6 +230,17 @@ const AUTO_RUN_DELAY_MS = 1500;
 // live zoom so the on-screen feel stays constant at any camera distance.
 const GRAB_PAD_PX = 46;
 const GRAB_ROPE_CORRIDOR_PX = 40;
+// Mid-swing, a press near the rig only turns into a grab once it is held this
+// long or dragged this far; a quick tap is a Pulse and must not brake the bob.
+const LIVE_GRAB_HOLD_MS = 150;
+const LIVE_GRAB_MOVE_PX = 10;
+// Longest press that still counts as a tap.
+const TAP_MS = 300;
+// Longest frame-to-frame move that is swept for orb hits. Anything longer is a
+// teleport or a re-strung rope, not a path the bob travelled.
+const SWEEP_MAX_JUMP = 480;
+const TRAIL_MS = 260;
+const CLICK_UPGRADE_EFFECTS = Object.fromEntries(CLICK_UPGRADES.map((u) => [u.id, u.effect]));
 // Grace window after a Mechanic Belt ejects its bob at the conveyor exit, during
 // which the escape check can't hard-end the run — lets the thrown bob fly its
 // full arc / bounce around the cage instead of being reset the instant it clips
@@ -392,8 +427,10 @@ export default function GameCanvas() {
     // Multi-touch camera gestures plus the desktop space+drag fallback. All
     // coordinates are CSS display pixels (matching viewTransform's fit/cover),
     // so pan tracks the finger 1:1 regardless of devicePixelRatio.
-    const PAN_THRESHOLD = 4; // css px before a touch drag starts panning
-    const spaceHeld = { current: false };
+    const PAN_THRESHOLD = 6; // css px before a press turns into a pan
+    let downAt = 0;
+    // Press near a live rig that hasn't decided yet: tap (Pulse) or hold (grab).
+    let pendingGrab: { pointerId: number; pt: { x: number; y: number }; timer: number } | null = null;
     const pointers = new Map<number, { x: number; y: number }>();
     let panning = false; // a single-pointer pan gesture is active
     let panStarted = false; // crossed the movement threshold (touch) / immediate (mouse)
@@ -414,25 +451,38 @@ export default function GameCanvas() {
       return { x: clientX - rect.left, y: clientY - rect.top };
     }
 
-    function setPanCursor(active: boolean) {
-      container!.style.cursor = active ? "grab" : "";
+    function resetCursor() {
+      container!.style.cursor = "";
     }
 
     function onKeyDown(e: KeyboardEvent) {
-      if (e.code !== "Space") return;
-      if (blockedTarget(e.target)) return;
+      if (e.code !== "Space" || e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.("input, textarea, select")) return;
+      // Menus and the title card own the keyboard while they are open.
+      if (document.querySelector('[role="dialog"], [data-testid="title-screen"]')) return;
+      // A button reached with Tab keeps its native Space behaviour.
+      if (target?.closest?.("button, a, [role=button]")) return;
       e.preventDefault();
-      if (spaceHeld.current) return;
-      spaceHeld.current = true;
-      setPanCursor(true);
+      if (!e.repeat) primaryAction();
     }
 
-    function onKeyUp(e: KeyboardEvent) {
-      if (e.code !== "Space") return;
-      spaceHeld.current = false;
-      panning = false;
-      panStarted = false;
-      setPanCursor(false);
+    // A mouse click leaves its button focused, and Space would then press that
+    // button again instead of pulsing. Keyboard clicks have detail 0 and keep focus.
+    function onDocClick(e: MouseEvent) {
+      if (e.detail === 0) return;
+      const button = (e.target as HTMLElement | null)?.closest?.("button");
+      if (button && !button.closest('[role="dialog"]')) button.blur();
+    }
+
+    function liveSwing() {
+      const s = useGameStore.getState();
+      return s.isRunning && !s.runStalled;
+    }
+
+    function clearPendingGrab() {
+      if (pendingGrab) window.clearTimeout(pendingGrab.timer);
+      pendingGrab = null;
     }
 
     function worldAtScreen(pt: { x: number; y: number }) {
@@ -448,13 +498,12 @@ export default function GameCanvas() {
       );
     }
 
-    function startBobDrag(e: PointerEvent, world: { x: number; y: number }) {
-      dragRef.current = { pointerId: e.pointerId, worldX: world.x, worldY: world.y };
-      container!.setPointerCapture?.(e.pointerId);
+    function startBobDrag(pointerId: number, world: { x: number; y: number }) {
+      dragRef.current = { pointerId, worldX: world.x, worldY: world.y };
       container!.style.cursor = "grabbing";
     }
 
-    function tryBeginBobDrag(e: PointerEvent, pt: { x: number; y: number }) {
+    function nearRig(pt: { x: number; y: number }) {
       const handle = pendulumHandleRef.current;
       if (!handle || handle.snapped) return false;
       if (isBeltTunnelAttachment(handle.attachment)) return false;
@@ -494,11 +543,7 @@ export default function GameCanvas() {
           near = true;
         }
       }
-      if (!near) return false;
-
-      startBobDrag(e, world);
-      e.preventDefault();
-      return true;
+      return near;
     }
 
     function onPointerDown(e: PointerEvent) {
@@ -508,11 +553,28 @@ export default function GameCanvas() {
       // Grabbing the bob/rope outranks camera control: the hand-swing is how
       // an idle rig gets launched (the drag spring's startRun fires once the
       // constraint attaches), so it must win over pan/pinch on mouse and touch.
-      if (tryBeginBobDrag(e, pt)) return;
-      const touch = e.pointerType === "touch";
-      // Mouse/pen only pan while Space is held (preserve desktop behavior);
-      // touch always drives the camera since the canvas has no tap action.
-      if (!touch && !spaceHeld.current) return;
+      if (e.button === 0 && pointers.size === 0 && nearRig(pt)) {
+        e.preventDefault();
+        container!.setPointerCapture?.(e.pointerId);
+        if (!liveSwing()) {
+          startBobDrag(e.pointerId, worldAtScreen(pt));
+          return;
+        }
+        clearPendingGrab();
+        const pointerId = e.pointerId;
+        pendingGrab = {
+          pointerId,
+          pt,
+          timer: window.setTimeout(() => {
+            if (pendingGrab?.pointerId !== pointerId) return;
+            startBobDrag(pointerId, worldAtScreen(pendingGrab.pt));
+            pendingGrab = null;
+          }, LIVE_GRAB_HOLD_MS),
+        };
+        downPoint = pt;
+        return;
+      }
+      if (e.button === 2) return;
 
       pointers.set(e.pointerId, pt);
       container!.setPointerCapture?.(e.pointerId);
@@ -522,8 +584,8 @@ export default function GameCanvas() {
         panning = true;
         downPoint = pt;
         lastPan = pt;
-        panStarted = !touch; // mouse+space starts immediately; touch waits for threshold
-        if (panStarted) container!.style.cursor = "grabbing";
+        downAt = e.button === 0 ? performance.now() : 0; // only the main button taps
+        panStarted = false; // a short press is a tap; it pans once it moves
       } else if (pointers.size === 2) {
         // Two fingers down — switch from pan to pinch.
         panning = false;
@@ -551,6 +613,16 @@ export default function GameCanvas() {
         );
         drag.worldX = world.x;
         drag.worldY = world.y;
+        return;
+      }
+      if (pendingGrab?.pointerId === e.pointerId) {
+        const pt = cssPoint(e.clientX, e.clientY);
+        if (!pt) return;
+        pendingGrab.pt = pt;
+        if (Math.hypot(pt.x - downPoint.x, pt.y - downPoint.y) > LIVE_GRAB_MOVE_PX) {
+          clearPendingGrab();
+          startBobDrag(e.pointerId, worldAtScreen(pt));
+        }
         return;
       }
       if (!pointers.has(e.pointerId)) return;
@@ -586,6 +658,7 @@ export default function GameCanvas() {
       if (!panStarted) {
         if (Math.hypot(pt.x - downPoint.x, pt.y - downPoint.y) < PAN_THRESHOLD) return;
         panStarted = true;
+        container!.style.cursor = "grabbing";
         lastPan = pt; // reset origin so the camera doesn't jump by the threshold
         return;
       }
@@ -599,15 +672,25 @@ export default function GameCanvas() {
     }
 
     function endPointer(e: PointerEvent) {
+      if (pendingGrab?.pointerId === e.pointerId) {
+        clearPendingGrab();
+        if (e.type === "pointerup" && liveSwing()) primaryAction();
+        return;
+      }
       if (dragRef.current?.pointerId === e.pointerId) {
         dragRef.current = null;
         container!.releasePointerCapture?.(e.pointerId);
-        setPanCursor(spaceHeld.current);
+        resetCursor();
         return;
       }
       if (!pointers.has(e.pointerId)) return;
       pointers.delete(e.pointerId);
       container!.releasePointerCapture?.(e.pointerId);
+      if (pointers.size === 0 && !panStarted && e.type === "pointerup") {
+        // Tap on the open field: Pulse. Never launches, so a stray tap between
+        // runs can't throw away the layout the player is looking at.
+        if (downAt > 0 && performance.now() - downAt <= TAP_MS && liveSwing()) primaryAction();
+      }
       if (pointers.size === 1) {
         // One finger lifted after a pinch — resume single-finger pan.
         const [p] = [...pointers.values()];
@@ -620,22 +703,22 @@ export default function GameCanvas() {
         panning = false;
         panStarted = false;
         pinchPrevDist = 0;
-        setPanCursor(spaceHeld.current);
+        resetCursor();
       }
     }
 
     function onBlur() {
-      spaceHeld.current = false;
       panning = false;
       panStarted = false;
       pointers.clear();
       pinchPrevDist = 0;
       dragRef.current = null;
-      setPanCursor(false);
+      clearPendingGrab();
+      resetCursor();
     }
 
     window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
+    document.addEventListener("click", onDocClick);
     container.addEventListener("pointerdown", onPointerDown);
     container.addEventListener("pointermove", onPointerMove);
     container.addEventListener("pointerup", endPointer);
@@ -643,13 +726,14 @@ export default function GameCanvas() {
     window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
+      document.removeEventListener("click", onDocClick);
+      clearPendingGrab();
       container.removeEventListener("pointerdown", onPointerDown);
       container.removeEventListener("pointermove", onPointerMove);
       container.removeEventListener("pointerup", endPointer);
       container.removeEventListener("pointercancel", endPointer);
       window.removeEventListener("blur", onBlur);
-      setPanCursor(false);
+      resetCursor();
     };
   }, []);
 
@@ -819,6 +903,36 @@ export default function GameCanvas() {
       pendulumReach,
       spawnClearance
     );
+
+    // Perk levels only change between runs (Prestige window), so one read per
+    // launch is enough.
+    let perks$ = perkEffects(useGameStore.getState().perks);
+    const maxPulseCharges = () => PULSE.baseCharges + perks$.bonusCharges;
+    const rollOrb = (handle: HitZoneHandle) =>
+      setZoneOrb(handle, rollOrbKind(specialOrbChance((site.specialOrbMult ?? 1) * perks$.orbMult)));
+    for (const h of field.zones) rollOrb(h);
+
+    // --- Pulse, Fever and chained pops (reset on every launch) ---
+    const pulse = createPulse(maxPulseCharges());
+    const fever = createFever();
+    let feverWasOn = false;
+    let feverMs: number = FEVER.durationMs;
+    let pulsedThisRun = false;
+    let handledPulseSeq = useRunFx.getState().pulseSeq;
+    let behaviorHits = 0;
+    interface PendingPop {
+      at: number;
+      handle: HitZoneHandle;
+      generation: number;
+      depth: number;
+      /** Draw a beam from here when it pops (Bolt). */
+      from?: { x: number; y: number };
+    }
+    const pendingPops: PendingPop[] = [];
+    const motionTrail: TrailPoint[] = [];
+    // Where each scoring body was last frame, for swept orb hits.
+    const hitterPrev = new Map<number, { x: number; y: number }>();
+    const fmt = (n: number) => formatNumber(n, "short", lang);
 
     const tokenField: TokenField = createTokenField();
     const effects = createEffectsState();
@@ -1152,11 +1266,18 @@ export default function GameCanvas() {
     }
 
     function tickBobZoneHits(now: number) {
+      // Between runs the resting rig must not score the orbs it hangs over.
+      if (!useGameStore.getState().isRunning) {
+        zoneOverlapKeys.clear();
+        hitterPrev.clear();
+        return;
+      }
       const nextOverlaps = new Set<string>();
       const newHits: {
         handle: HitZoneHandle;
         body: Matter.Body;
         isEcho: boolean;
+        generation: number;
       }[] = [];
       const bobRadius = getEffectiveBobRadius(pendulumHandle);
 
@@ -1177,20 +1298,30 @@ export default function GameCanvas() {
       ];
 
       for (const hitter of hitters) {
+        const cur = { x: hitter.body.position.x, y: hitter.body.position.y };
+        const last = hitterPrev.get(hitter.body.id);
+        const prev =
+          last && Math.hypot(cur.x - last.x, cur.y - last.y) <= SWEEP_MAX_JUMP ? last : cur;
+        hitterPrev.set(hitter.body.id, cur);
         for (const handle of field.zones) {
           const z = handle.zone;
-          const dx = hitter.body.position.x - z.position.x;
-          const dy = hitter.body.position.y - z.position.y;
-          if (Math.hypot(dx, dy) > hitter.radius + z.radius) continue;
+          if (!sweptCircleHit(prev, cur, hitter.radius, z.position, z.radius)) continue;
           const key = zoneOverlapKey(hitter.body.id, z.id);
           nextOverlaps.add(key);
           if (!zoneOverlapKeys.has(key)) {
-            newHits.push({ handle, body: hitter.body, isEcho: hitter.isEcho });
+            newHits.push({
+              handle,
+              body: hitter.body,
+              isEcho: hitter.isEcho,
+              generation: handle.generation,
+            });
           }
         }
       }
 
       for (const hit of newHits) {
+        // Already popped (and moved) by another body or a chain this frame.
+        if (hit.handle.generation !== hit.generation) continue;
         scoreZoneHit(hit.handle, hit.body, now, hit.isEcho);
       }
 
@@ -1275,30 +1406,18 @@ export default function GameCanvas() {
       }
     }
 
-    function scoreZoneHit(
-      handle: HitZoneHandle,
-      bobBody: Matter.Body,
-      now: number,
-      isEcho: boolean,
-      // Value of a secondary (non-primary) pop; echoes and shards are 0.5.
-      echoValue = 0.5
-    ) {
+    /** Points for something worth `value` right now, with every multiplier applied. */
+    function scoreValue(value: number, comboStacks: number, now: number): number {
       const state = useGameStore.getState();
       const effects$ = aggregateEffects(state.activeModifiers, state.persistentBonuses);
-      const z = handle.zone;
-      // Echo hits land at 50% value so Multi-Bob feels strong but doesn't
-      // dwarf the player's actual swing.
-      const echoFactor = isEcho ? echoValue : 1;
       const base =
-        z.basePoints *
-        z.multiplier *
+        value *
         pendulum.basePointMultiplier *
         (attachment.bonuses.momentumMult ?? 1) *
         // Plasma Tether: the live combo charges the line (+4%/stack, capped).
         ropeChargeMult(ropeBehavior, state.combo.count) *
         (rigCombo?.pointMult ?? 1) *
-        effects$.pointMult *
-        echoFactor;
+        effects$.pointMult;
       // Permanent achievement bonus (small global multiplier, Cookie Clicker milk style)
       const achMult = getAchievementMomentumMult(Object.keys(state.unlockedAchievements || {}).length);
       // Per-item level bonus: the equipped bob's and rope's purchased levels
@@ -1306,16 +1425,260 @@ export default function GameCanvas() {
       const lvlMult =
         itemScoreMult(state.itemLevels[pendulum.id] ?? 0) *
         itemScoreMult(state.itemLevels[attachment.id] ?? 0);
-      const comboStacks = state.combo.count + 1;
-      const comboBonus = Math.min(20, comboStacks) * 0.05;
       const burst = state.activeRunBurstMult * state.activeWorkshopSynergyMult;
-      const surge =
-        state.arcSurgeUntil > now ? Math.min(2, state.arcSurgeMult / 7) : 1;
-      const total = Math.max(
+      // The surge clock is Date.now, unlike the frame clock.
+      const surge = state.arcSurgeUntil > Date.now() ? CLICKER_TUNING.arcSurgeArenaMult : 1;
+      const coupling = clickUpgradeMultFromLevels(state.clickUpgradeLevels, CLICK_UPGRADE_EFFECTS).arenaMult;
+      const heat = isFever(fever, now) ? FEVER.pointMult : 1;
+      return Math.max(
         1,
         Math.round(
-          base * (1 + comboBonus) * achMult * lvlMult * burst * surge * globalIncomeMult(state)
+          base *
+            comboScoreMult(comboStacks) *
+            achMult *
+            lvlMult *
+            burst *
+            surge *
+            coupling *
+            heat *
+            globalIncomeMult(state)
         )
+      );
+    }
+
+    function feedFever(amount: number, at: { x: number; y: number }, now: number) {
+      feverMs = FEVER.durationMs + perks$.feverBonusMs;
+      if (!addFever(fever, amount, now, feverMs)) return;
+      useGameStore.getState().track("fevers");
+      playGameSound("bonus-zones-spawn", { pitch: 0.8 });
+      emitRing(effects, at, 900, now, "#fb923c");
+      emitManeuver(effects, at, effectText.fever, now, { color: "#fb923c", scale: 2.1, shake: 6 });
+    }
+
+    /** Queue every orb within `radius` to pop, nearest first, so the blast ripples out. */
+    function blast(
+      at: { x: number; y: number },
+      radius: number,
+      depth: number,
+      now: number,
+      source: HitZoneHandle | null
+    ) {
+      emitRing(effects, at, radius, now, ORB_MAP.get("bomb")!.color);
+      emitHit(effects, at, now, { color: "#fb7185", points: 0, intensity: 2.6, shake: 6 });
+      playGameSound("rope-snap", { pitch: 0.55, volume: 0.6 });
+      const targets = zonesInRadius(field.zones, at, radius)
+        .filter((h) => h !== source)
+        .map((h) => ({ h, d: Math.hypot(h.zone.position.x - at.x, h.zone.position.y - at.y) }))
+        .sort((a, b) => a.d - b.d);
+      const stagger = Math.min(ORB_TUNING.popStaggerMs, 420 / Math.max(1, targets.length));
+      targets.forEach(({ h }, i) =>
+        pendingPops.push({ at: now + 70 + i * stagger, handle: h, generation: h.generation, depth })
+      );
+    }
+
+    /** Lightning: hop from orb to nearest unvisited orb. */
+    function strike(
+      at: { x: number; y: number },
+      jumps: number,
+      depth: number,
+      now: number,
+      source: HitZoneHandle | null
+    ) {
+      playGameSound("maneuver", { variant: "pierce", pitch: 1.35, volume: 0.6 });
+      const visited = new Set<HitZoneHandle>(source ? [source] : []);
+      let from = { x: at.x, y: at.y };
+      for (let i = 0; i < jumps; i++) {
+        let best: HitZoneHandle | null = null;
+        let bestD: number = ORB_TUNING.boltRange;
+        for (const h of field.zones) {
+          if (visited.has(h)) continue;
+          const d = Math.hypot(h.zone.position.x - from.x, h.zone.position.y - from.y);
+          if (d < bestD) {
+            bestD = d;
+            best = h;
+          }
+        }
+        if (!best) break;
+        visited.add(best);
+        pendingPops.push({
+          at: now + 40 + i * ORB_TUNING.popStaggerMs,
+          handle: best,
+          generation: best.generation,
+          depth,
+          from,
+        });
+        from = { x: best.zone.position.x, y: best.zone.position.y };
+      }
+    }
+
+    function triggerOrb(
+      kind: OrbKind,
+      at: { x: number; y: number },
+      now: number,
+      depth: number,
+      source: HitZoneHandle
+    ) {
+      const st = useGameStore.getState();
+      st.track("specials");
+      const color = ORB_MAP.get(kind)!.color;
+      const label = (text: string, scale = 1.3) => emitManeuver(effects, at, text, now, { color, scale });
+      switch (kind) {
+        case "bomb":
+          // Past the depth limit a bomb still pops for points, it just stops spreading.
+          if (depth < ORB_TUNING.maxChainDepth) {
+            blast(at, ORB_TUNING.bombRadius, depth + 1, now, source);
+            label(depth > 0 ? effectText.chainReaction : effectText.boom);
+          }
+          break;
+        case "bolt":
+          if (depth < ORB_TUNING.maxChainDepth) strike(at, ORB_TUNING.boltJumps, depth + 1, now, source);
+          break;
+        case "jackpot":
+          emitRing(effects, at, 380, now, color);
+          playGameSound("token-collect-golden", { volume: 0.7 });
+          label(effectText.jackpot, 1.7);
+          break;
+        case "charge":
+          rechargePulse(pulse, ORB_TUNING.chargeGain, maxPulseCharges());
+          playGameSound("token-collect", { pitch: 1.3, volume: 0.6 });
+          label(effectText.chargeOrb);
+          break;
+        case "mend":
+          if (ropeBehavior?.kind === "belt") beltGrip = Math.min(1, beltGrip + 0.3);
+          else if (!pendulumHandle.snapped) durability = Math.min(1, durability + ORB_TUNING.mendAmount);
+          playGameSound("token-collect", { pitch: 0.9, volume: 0.6 });
+          label(effectText.ropePatched);
+          break;
+        case "star":
+          st.boostCombo(ORB_TUNING.starCombo, now);
+          playGameSound("combo-milestone", { pitch: 1.25 });
+          label(effectText.starOrb(ORB_TUNING.starCombo));
+          break;
+      }
+    }
+
+    function tickPendingPops(now: number) {
+      if (pendingPops.length === 0) return;
+      const tip = pendulumHandle.bobs[pendulumHandle.bobs.length - 1];
+      const due = pendingPops.filter((p) => p.at <= now);
+      if (due.length === 0) return;
+      const later = pendingPops.filter((p) => p.at > now);
+      pendingPops.length = 0;
+      pendingPops.push(...later);
+      for (const p of due) {
+        if (p.handle.generation !== p.generation) continue;
+        if (p.from) emitBeam(effects, p.from, p.handle.zone.position, now, ORB_MAP.get("bolt")!.color);
+        scoreZoneHit(p.handle, tip, now, true, ORB_TUNING.popValue, p.depth);
+      }
+    }
+
+    /** Spend a charge: kick the swing, or dash a freed bob at an orb. */
+    function firePulse(now: number) {
+      const st = useGameStore.getState();
+      if (!st.isRunning || dragRef.current || blackHoleCaptured) return;
+      if (!canPulse(pulse, now)) {
+        if (pulse.charges < 1) playGameSound("ui-click", { pitch: 0.6, volume: 0.4 });
+        return;
+      }
+      pulse.charges -= 1;
+      pulse.lastAt = now;
+      pulsedThisRun = true;
+      runIdleMs = 0;
+      runStallLowMs = 0;
+      if (st.runStalled) useGameStore.setState({ runStalled: false });
+      const tip = pendulumHandle.bobs[pendulumHandle.bobs.length - 1];
+      const pivot = pendulumHandle.pivot.position;
+
+      if (pendulumHandle.snapped || beltRideEjected) {
+        const bobs = pendulumHandle.snapped ? getOrderedBobBodies(pendulumHandle) : pendulumHandle.bobs;
+        for (const bob of bobs) {
+          // Special orbs count as closer than they are: a dash should aim for the fun ones.
+          let best: HitZoneHandle | null = null;
+          let bestD = Infinity;
+          for (const h of field.zones) {
+            const d =
+              Math.hypot(h.zone.position.x - bob.position.x, h.zone.position.y - bob.position.y) *
+              (h.zone.orb ? 0.45 : 1);
+            if (d < bestD) {
+              bestD = d;
+              best = h;
+            }
+          }
+          Matter.Body.setVelocity(bob, dashVelocity(bob.position, best?.zone.position ?? null));
+        }
+        emitRing(effects, tip.position, 220, now, "#7dd3fc");
+        emitManeuver(effects, tip.position, effectText.dash, now, { color: "#7dd3fc" });
+        playGameSound("maneuver", { variant: "pierce", volume: 0.7 });
+        return;
+      }
+
+      if (ropeBehavior?.kind === "belt" && beltTunnel) {
+        beltGrip = Math.min(1, beltGrip + 0.4);
+        beltLowSpeedFrames = 0;
+        const tan = sampleTunnelTangent(beltTunnel, beltPathT);
+        for (const bob of pendulumHandle.bobs) {
+          Matter.Body.setVelocity(bob, {
+            x: bob.velocity.x + tan.x * PULSE.kick,
+            y: bob.velocity.y + tan.y * PULSE.kick,
+          });
+        }
+        emitRing(effects, tip.position, 200, now, "#fbbf24");
+        playGameSound("launch", { pitch: 1.3, volume: 0.6 });
+        return;
+      }
+
+      const perfect = isPerfectPulse(pivot, tip.position, tip.velocity, perks$.perfectWindowMult);
+      for (const bob of pendulumHandle.bobs) {
+        Matter.Body.setVelocity(bob, pulseVelocity(pivot, bob.position, bob.velocity, perfect));
+      }
+      propagateRopeWhip(pendulumHandle, tip.velocity, 0.05);
+      if (perfect) {
+        const stacks = st.combo.count + 1;
+        const points = scoreValue(PULSE.perfectBonus, stacks, now);
+        st.addMomentum(points);
+        st.refreshCombo(now);
+        st.track("perfects");
+        emitHit(effects, tip.position, now, {
+          color: "#fef08a",
+          points,
+          label: `+${fmt(points)}`,
+          intensity: 2.2,
+          textScale: 1.25,
+          shake: 4,
+        });
+        emitRing(effects, tip.position, 340, now, "#fef08a");
+        emitManeuver(effects, tip.position, effectText.perfect, now, { color: "#fef08a", scale: 1.6 });
+        playGameSound("combo-milestone", { pitch: 1.4 });
+        feedFever(FEVER.perPerfect, tip.position, now);
+      } else {
+        emitRing(effects, tip.position, 180, now, "#fdba74");
+        playGameSound("launch", { pitch: 1.35, volume: 0.55 });
+      }
+    }
+
+    function scoreZoneHit(
+      handle: HitZoneHandle,
+      bobBody: Matter.Body,
+      now: number,
+      isEcho: boolean,
+      // Value of a secondary (non-primary) pop; echoes and shards are 0.5.
+      echoValue = 0.5,
+      // How many bombs/bolts led here; caps chain reactions.
+      depth = 0
+    ) {
+      const state = useGameStore.getState();
+      const effects$ = aggregateEffects(state.activeModifiers, state.persistentBonuses);
+      const z = handle.zone;
+      // Echo hits land at 50% value so Multi-Bob feels strong but doesn't
+      // dwarf the player's actual swing.
+      const echoFactor = isEcho ? echoValue : 1;
+      const orb = z.orb;
+      const at = { x: z.position.x, y: z.position.y };
+      const comboStacks = state.combo.count + 1;
+      const total = scoreValue(
+        z.basePoints * z.multiplier * echoFactor * (orb === "jackpot" ? ORB_TUNING.jackpotMult : 1),
+        comboStacks,
+        now
       );
 
       state.registerHit(total, now, COMBO_DECAY_MS * effects$.comboWindowMult);
@@ -1329,11 +1692,22 @@ export default function GameCanvas() {
       }
       handle.hitFlashUntil = now + 240;
 
+      const tier = comboTier(comboStacks);
       emitHit(effects, z.position, now, {
-        color: isEcho ? "#c084fc" : "#facc15",
+        color: orb ? ORB_MAP.get(orb)!.color : isEcho ? "#c084fc" : tier?.color ?? "#facc15",
         points: total,
-        intensity: (1 + Math.min(2, comboStacks / 12)) * (isEcho ? 0.6 : 1),
+        label: `+${fmt(total)}`,
+        intensity: (1 + Math.min(1.4, comboStacks / 20)) * (isEcho ? 0.6 : 1),
+        textScale: orb === "jackpot" ? 1.7 : isEcho ? 0.8 : 1,
       });
+      if (tier && tier.at === comboStacks) {
+        emitManeuver(effects, at, effectText.comboTier[tier.id], now, {
+          color: tier.color,
+          scale: 1.7,
+          shake: 4,
+        });
+        playGameSound("combo-milestone", { pitch: 1.1 });
+      }
 
       playGameSound(isEcho ? "zone-hit-echo" : "zone-hit", {
         pitch: 0.9 + Math.min(comboStacks, 20) * 0.025,
@@ -1346,6 +1720,20 @@ export default function GameCanvas() {
       // pendulum no longer "decelerates" off a multiplier circle.
       if (!isEcho) {
         requestHitStop(now, HIT_STOP_MS);
+        rechargePulse(pulse, PULSE.perHit, maxPulseCharges());
+        feedFever(FEVER.perHit, at, now);
+
+        // Dynamo and Demolition bobs let go of a bolt / blast every few hits.
+        if (behavior?.kind === "storm" || behavior?.kind === "bomber") {
+          behaviorHits += 1;
+          if (behaviorHits % Math.max(1, behavior.everyHits ?? 5) === 0) {
+            if (behavior.kind === "storm") {
+              strike(at, behavior.boltJumps ?? 6, 1, now, handle);
+            } else {
+              blast(at, behavior.blastRadius ?? 560, 1, now, handle);
+            }
+          }
+        }
 
         // Hydra (Mutant): every milestone of real hits this run sprouts a new
         // scoring head (echo), snowballing coverage until the per-run cap.
@@ -1410,15 +1798,17 @@ export default function GameCanvas() {
           }
         }
 
-        if (comboStacks > 1 && comboStacks % 5 === 0) {
-          const bonus = scaleFlatBonus(5 * comboStacks, state);
+        const milestone = comboMilestoneBonus(comboStacks);
+        if (milestone > 0) {
+          const bonus = scaleFlatBonus(milestone, state);
           state.addMomentum(bonus);
           playGameSound("combo-milestone", { pitch: 1 + comboStacks * 0.02 });
           emitManeuver(
             effects,
             bobBody.position,
-            effectText.comboBonus(comboStacks, bonus),
-            now
+            effectText.comboBonus(comboStacks, fmt(bonus)),
+            now,
+            { scale: 0.85 }
           );
         }
 
@@ -1443,22 +1833,27 @@ export default function GameCanvas() {
           playGameSound(
             def.kind === "golden" ? "token-spawn-golden" : "token-spawn"
           );
-          emitManeuver(
-            effects,
-            z.position,
-            buffGuaranteed
-              ? effectText.guaranteedBuff
-              : guaranteed
-                ? effectText.luckyDrop
-                : def.kind === "golden"
-                  ? effectText.goldenToken
-                  : effectText.tokenAppeared(locName(lang, "token", def.kind, def.name)),
-            now
-          );
+          // Ordinary drops are easy to see on the field; only the lucky ones get a label.
+          if (buffGuaranteed || guaranteed || def.kind === "golden") {
+            emitManeuver(
+              effects,
+              z.position,
+              buffGuaranteed
+                ? effectText.guaranteedBuff
+                : guaranteed
+                  ? effectText.luckyDrop
+                  : effectText.goldenToken,
+              now
+            );
+          }
         }
       }
 
       relocateZone(field, handle, pendulumReach, spawnClearance);
+      // Only a direct hit can seed a new special; chains would feed themselves.
+      if (depth === 0) rollOrb(handle);
+      // After relocating, so an effect never targets the orb that caused it.
+      if (orb) triggerOrb(orb, at, now, depth, handle);
     }
 
     function collectToken(handle: TokenHandle, bobBody: Matter.Body, now: number) {
@@ -1466,6 +1861,7 @@ export default function GameCanvas() {
       handle.token.consumed = true;
       const def = handle.def;
       const state = useGameStore.getState();
+      state.track("tokens");
 
       if (def.kind === "repair") {
         // Wall Rope (bulwark) can't pick up repair drops — its rope is repaired
@@ -1673,6 +2069,7 @@ export default function GameCanvas() {
         color: shattered ? "#f87171" : "#fbbf24",
         points: 0,
         intensity: shattered ? 1.8 : isShard ? 0.55 : 0.9,
+        shake: shattered ? 7 : isShard ? 0 : 2,
       });
       if (shattered) {
         // Flat reward for breaking a wall, on top of the ricochet impulse.
@@ -1680,7 +2077,7 @@ export default function GameCanvas() {
         const wallBonus = scaleFlatBonus(WALL_BREAK_BONUS, st);
         st.addMomentum(wallBonus);
         playGameSound("bonus-zones-spawn", { volume: 0.7 });
-        emitManeuver(effects, bobBody.position, effectText.wallBreakBonus(wallBonus), now);
+        emitManeuver(effects, bobBody.position, effectText.wallBreakBonus(fmt(wallBonus)), now);
       } else {
         playGameSound("zone-hit", { pitch: isShard ? 0.85 : 0.7, volume: isShard ? 0.25 : 0.4 });
       }
@@ -1714,13 +2111,14 @@ export default function GameCanvas() {
         color: shattered ? "#f87171" : "#fbbf24",
         points: 0,
         intensity: shattered ? 1.8 : 0.9,
+        shake: shattered ? 7 : 2,
       });
       if (shattered) {
         const st = useGameStore.getState();
         const wallBonus = scaleFlatBonus(WALL_BREAK_BONUS, st);
         st.addMomentum(wallBonus);
         playGameSound("bonus-zones-spawn", { volume: 0.7 });
-        emitManeuver(effects, bobPos, effectText.wallBreakBonus(wallBonus), now);
+        emitManeuver(effects, bobPos, effectText.wallBreakBonus(fmt(wallBonus)), now);
       }
     }
 
@@ -2879,11 +3277,30 @@ export default function GameCanvas() {
       engineHandle.engine.timing.timeScale = inHitStop ? 0 : 1;
       const store = useGameStore.getState();
       store.expireModifiers(now);
-      store.decayCombo(
-        now,
+      const comboWindowMs =
         COMBO_DECAY_MS *
-          aggregateEffects(store.activeModifiers, store.persistentBonuses).comboWindowMult
-      );
+        aggregateEffects(store.activeModifiers, store.persistentBonuses).comboWindowMult;
+      const feverOn = store.isRunning && isFever(fever, now);
+      // Fever freezes the combo clock; it restarts from full when Fever ends.
+      if (feverWasOn && !feverOn) store.refreshCombo(now);
+      else if (!feverOn) store.decayCombo(now, comboWindowMs);
+      feverWasOn = feverOn;
+
+      const pulseSeq = useRunFx.getState().pulseSeq;
+      if (pulseSeq !== handledPulseSeq) {
+        handledPulseSeq = pulseSeq;
+        firePulse(now);
+      } else if (perks$.autoPulse && store.autoRun && store.isRunning && canPulse(pulse, now)) {
+        // Autopilot perk: takes only sure PERFECTs, never the finale dash.
+        const tip = pendulumHandle.bobs[pendulumHandle.bobs.length - 1];
+        if (
+          !pendulumHandle.snapped &&
+          ropeBehavior?.kind !== "belt" &&
+          isPerfectPulse(pendulumHandle.pivot.position, tip.position, tip.velocity, 0.4)
+        ) {
+          firePulse(now);
+        }
+      }
 
       // --- Manual swing: spring the grabbed bob toward the pointer ----------
       // A live grab (mouse or touch) pulls the tip bob toward the world point
@@ -3029,6 +3446,8 @@ export default function GameCanvas() {
           const wearWeight = pendulum.weight * effects$.weightMult;
           const drainMult =
             effects$.durabilityDrainMult *
+            perks$.drainMult *
+            (feverOn ? FEVER.drainMult : 1) *
             (rigCombo?.drainMult ?? 1) *
             (behavior?.durabilityDrainMult ?? 1) *
             (ropeBehavior?.kind === "flux" ? fluxDrainCur : 1);
@@ -3066,7 +3485,8 @@ export default function GameCanvas() {
             effects,
             pendulumHandle.bobs[pendulumHandle.bobs.length - 1].position,
             hunting ? effectText.feast : effectText.snap,
-            now
+            now,
+            { scale: 1.8, shake: 8, color: "#fca5a5" }
           );
         }
       }
@@ -3221,6 +3641,12 @@ export default function GameCanvas() {
         // them wear down breakable walls, just like the freed bobs after a snap.
         containRopeBobsInWalls(now, dt);
       }
+      if (store.isRunning && !pendulumHandle.snapped && dt > 0) {
+        // Hits refill it too. After the snap only hits don't: the finale is
+        // played with the charges that are left, so it always ends.
+        rechargePulse(pulse, PULSE.perSecond * (dt / 1000), maxPulseCharges());
+      }
+      tickPendingPops(now);
       tickBobZoneHits(now);
       tickTokens(tokenField, now);
       const reaped = reapTokens(engineHandle.world, tokenField, now);
@@ -3241,6 +3667,16 @@ export default function GameCanvas() {
           }
         }
         durability = 1;
+        perks$ = perkEffects(useGameStore.getState().perks);
+        pulse.charges = maxPulseCharges();
+        pulse.lastAt = -Infinity;
+        pulsedThisRun = false;
+        resetFeverRun(fever);
+        feverWasOn = false;
+        behaviorHits = 0;
+        pendingPops.length = 0;
+        motionTrail.length = 0;
+        hitterPrev.clear();
         // Every fresh run starts against a pristine arena: rebuild any walls
         // shattered last run and top all durability back up. This runs on every
         // launch (manual Run Again or Auto-Run), which bypass the hard-end
@@ -3262,6 +3698,7 @@ export default function GameCanvas() {
             pendulumReach,
             spawnClearance
           );
+          for (const h of field.zones) rollOrb(h);
           destroyTokenField(engineHandle.world, tokenField);
         }
         resetBehaviorRunState();
@@ -3315,7 +3752,7 @@ export default function GameCanvas() {
           rocketLaunchAt = now;
         }
         playGameSound("launch");
-        emitManeuver(effects, pendulumHandle.bobs[0].position, effectText.launch, now);
+        emitManeuver(effects, pendulumHandle.bobs[0].position, effectText.launch, now, { shake: 3 });
       }
 
       if (tokenLaunchPendingRef.current > 0) {
@@ -3331,6 +3768,7 @@ export default function GameCanvas() {
           // any bobs freed by the snap finale come back onto the rope and the
           // run keeps going on a whole rope — on top of the usual re-launch +
           // bonus below.
+          hitterPrev.clear();
           if (pendulumHandle.snapped) {
             restoreRope(pendulumHandle);
             // The rig is whole again — a Ravager mid-feast stops hunting.
@@ -3358,7 +3796,8 @@ export default function GameCanvas() {
           // Each spent Golden Token extends the active bonus and stacks a
           // matching persistent layer — both capped per modifier defId.
           const bonusMs =
-            GOLDEN_TOKEN_BASE_DURATION_MS + store.goldenTokenBonusMs;
+            GOLDEN_TOKEN_BASE_DURATION_MS + store.goldenTokenBonusMs + perks$.goldenBonusMs;
+          pulse.charges = maxPulseCharges();
           store.pushModifier("token-bonus", now, bonusMs);
           useGameStore.getState().addPersistentBonus("token-bonus", now, bonusMs);
 
@@ -3430,6 +3869,7 @@ export default function GameCanvas() {
             spawnClearance
           );
           for (const nz of newZones) {
+            rollOrb(nz);
             emitHit(effects, nz.zone.position, now, {
               color: "#fde047",
               points: 0,
@@ -3527,7 +3967,10 @@ export default function GameCanvas() {
         // auto-end. We key this off the local stall timer (not store.runStalled)
         // so a Golden Token re-launch — which resets runStallLowMs to 0 above —
         // immediately pulls us back out of it.
-        const inDeadTail = runStallLowMs >= STALL_TIME_MS;
+        // A player who has been pulsing and still holds a charge gets a moment to
+        // rescue a dying swing before the run is called.
+        const canRescue = pulsedThisRun && !snapped && !blackHoleCaptured && pulse.charges >= 1;
+        const inDeadTail = runStallLowMs >= (canRescue ? PULSE.rescueMs : STALL_TIME_MS);
         if (inDeadTail && !store.runStalled) {
           useGameStore.getState().markRunStalled();
           playGameSound("run-stall", { volume: 0.6 });
@@ -3545,13 +3988,14 @@ export default function GameCanvas() {
             const st = useGameStore.getState();
             const manBonus = scaleFlatBonus(ev.def.bonus, st);
             st.addMomentum(manBonus);
+            st.track("maneuvers");
             playGameSound("maneuver", { variant: ev.def.id });
             emitManeuver(
               effects,
               last.position,
               effectText.maneuverBonus(
                 locName(lang, "maneuver", ev.def.id, ev.def.name),
-                manBonus
+                fmt(manBonus)
               ),
               now
             );
@@ -3592,7 +4036,7 @@ export default function GameCanvas() {
             pendulumHandle.bobs = originalBobs;
           }
         }
-        if (runIdleMs >= RUN_END_IDLE_MS) {
+        if (runIdleMs >= RUN_END_IDLE_MS + (canRescue ? PULSE.rescueMs : 0)) {
           runIdleMs = 0;
           hardEndRun(last.position, now);
         }
@@ -3637,6 +4081,23 @@ export default function GameCanvas() {
 
       tickEffects(effects, dt, now);
 
+      if (store.isRunning) pushTrail(motionTrail, last.position, now, TRAIL_MS);
+      else motionTrail.length = 0;
+      publishRunFx(
+        {
+          charges: pulse.charges,
+          maxCharges: maxPulseCharges(),
+          fever: feverOn ? 1 : fever.meter / feverNeed(fever),
+          feverUntil: feverOn ? fever.until : 0,
+          feverMs,
+          durability: ropeBehavior?.kind === "belt" ? null : durability,
+          snapped: store.isRunning && (pendulumHandle.snapped || beltRideEjected),
+          comboWindowMs,
+        },
+        now
+      );
+      const prefs = useUiPrefs.getState();
+
       const interpSaved = applyInterpolation(
         interpSnap,
         runnerAlpha(engineHandle.runner),
@@ -3658,10 +4119,12 @@ export default function GameCanvas() {
         });
 
         ctx.save();
-        applyShake(
-          { ctx, width: view.displayWidth, height: view.displayHeight, now },
-          effects
-        );
+        if (prefs.screenShake) {
+          applyShake(
+            { ctx, width: view.displayWidth, height: view.displayHeight, now },
+            effects
+          );
+        }
         applyWorldCamera(ctx, view, ANCHOR, zoom, cameraPanX, cameraPanY);
 
         const rc: RenderContext = { ctx, width: VIRTUAL_WIDTH, height: VIRTUAL_HEIGHT, now };
@@ -3708,6 +4171,33 @@ export default function GameCanvas() {
         if (beltTunnel && ropeBehavior?.kind === "belt" && !pendulumHandle.snapped) {
           drawBeltTunnel(rc, beltTunnel, beltPathT, now);
         }
+        const strung = !pendulumHandle.snapped && ropeBehavior?.kind !== "belt";
+        if (store.isRunning && !store.runStalled && strung && prefs.timingGuide) {
+          const pivot = pendulumHandle.pivot.position;
+          const bobR = getEffectiveBobRadius(pendulumHandle);
+          const dist = Math.hypot(last.position.x - pivot.x, last.position.y - pivot.y);
+          const half = PULSE.perfectHalfAngle * perks$.perfectWindowMult;
+          drawPerfectWindow(
+            rc,
+            pivot,
+            Math.max(rigReach(pendulumHandle), dist) + bobR + 26,
+            half,
+            pulse.charges >= 1,
+            Math.abs(angleFromBottom(pivot, last.position)) <= half &&
+              Math.hypot(last.velocity.x, last.velocity.y) >= PULSE.perfectMinSpeed
+          );
+        }
+        if (behavior?.kind !== "comet") {
+          const heat = comboTier(store.combo.count);
+          drawMotionTrail(
+            rc,
+            motionTrail,
+            getEffectiveBobRadius(pendulumHandle),
+            TRAIL_MS,
+            feverOn ? "#fb923c" : heat?.color ?? "#94a3b8",
+            feverOn ? 1 : heat ? 0.8 : 0.45
+          );
+        }
         drawTokens(rc, tokenField);
         const echoRender: EchoBobRender[] = [
           ...echoBobs.map((e) => ({
@@ -3747,6 +4237,9 @@ export default function GameCanvas() {
         );
         drawEffects(rc, effects);
         ctx.restore();
+        if (feverOn && prefs.feverFrame) {
+          drawFeverFrame(ctx, view.displayWidth, view.displayHeight, now, (fever.until - now) / feverMs);
+        }
         if (gustMechanic) {
           const running = store.isRunning && gustNow != null;
           drawWindIndicator(

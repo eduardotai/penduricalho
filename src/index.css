@@ -498,6 +498,37 @@ h3 {
     background: rgb(var(--c-slate-950) / 0.9);
     box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.7);
   }
+  /* Pulse charge pips, inside the primary key: ink on brass. */
+  .pip {
+    display: block;
+    width: 18px;
+    height: 10px;
+    overflow: hidden;
+    border-radius: 3px;
+    background: rgb(0 0 0 / 0.28);
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.35);
+  }
+  .pip > span {
+    display: block;
+    height: 100%;
+    background: rgb(255 255 255 / 0.4);
+  }
+  .pip-full > span {
+    background: #fff7d6;
+    box-shadow: 0 0 8px rgb(255 247 214 / 0.8);
+  }
+  .meter-fever {
+    box-shadow: 0 0 14px rgb(249 115 22 / 0.7);
+  }
+  .combo-bump {
+    animation: combo-bump 160ms var(--ease-out);
+  }
+  @keyframes combo-bump {
+    from {
+      transform: scale(1.22);
+    }
+  }
+
   .meter > span {
     display: block;
     height: 100%;

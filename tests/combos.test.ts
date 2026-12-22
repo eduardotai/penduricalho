@@ -8,7 +8,7 @@ import { locName, locDesc } from "../src/i18n";
 import { simulateRun } from "./support/incomeSim";
 
 test("every combo points at a real bob and line, with pt strings", () => {
-  assert.ok(RIG_COMBOS.length >= 5 && RIG_COMBOS.length <= 8);
+  assert.ok(RIG_COMBOS.length >= 5 && RIG_COMBOS.length <= 12);
   const pairs = new Set<string>();
   for (const c of RIG_COMBOS) {
     assert.ok(PENDULUM_MAP.has(c.pendulumId), c.pendulumId);

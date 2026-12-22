@@ -1,3 +1,4 @@
+import { useUiPrefs } from "../state/uiPrefs";
 import {
   useEffect,
   useRef,
@@ -182,6 +183,7 @@ function DisplayTab() {
   const cameraZoom = useGameStore((s) => s.cameraZoom);
   const setCameraZoom = useGameStore((s) => s.setCameraZoom);
   const resetDisplaySettings = useGameStore((s) => s.resetDisplaySettings);
+  const { screenShake, timingGuide, feverFrame, setPref } = useUiPrefs();
 
   return (
     <div className="space-y-5">
@@ -199,6 +201,27 @@ function DisplayTab() {
         <p className="text-xs leading-relaxed text-slate-500">
           {t.settings.cameraNote(Math.round(CAMERA_ZOOM_DEFAULT * 100))}
         </p>
+      </SettingsSection>
+
+      <SettingsSection title={t.settings.feedback}>
+        <ToggleRow
+          label={t.settings.timingGuide}
+          description={t.settings.timingGuideDesc}
+          checked={timingGuide}
+          onChange={(on) => setPref("timingGuide", on)}
+        />
+        <ToggleRow
+          label={t.settings.screenShake}
+          description={t.settings.screenShakeDesc}
+          checked={screenShake}
+          onChange={(on) => setPref("screenShake", on)}
+        />
+        <ToggleRow
+          label={t.settings.feverFrame}
+          description={t.settings.feverFrameDesc}
+          checked={feverFrame}
+          onChange={(on) => setPref("feverFrame", on)}
+        />
       </SettingsSection>
 
       <button

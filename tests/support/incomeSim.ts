@@ -6,6 +6,7 @@
 // rope snap are modeled. Other behaviors (hunter, piercer, hydra, magnet,
 // teleport, rocket, splitter shards) are NOT modeled — those bobs are scored as
 // plain swings, so treat their rows as a floor, not their real value.
+import { comboMilestoneBonus, comboScoreMult } from "../../src/game/comboTiers";
 import Matter from "matter-js";
 import {
   attachmentConstraintIterations,
@@ -275,13 +276,13 @@ function runOnce(
     const base =
       z.basePoints * z.multiplier * pendulum.basePointMultiplier * (attachment.bonuses.momentumMult ?? 1) *
       ropeChargeMult(attachment.behavior, combo) * factor;
-    points += Math.max(1, Math.round(base * modPoints * (1 + Math.min(20, stacks) * 0.05)));
+    points += Math.max(1, Math.round(base * modPoints * comboScoreMult(stacks)));
     combo = now - lastHitAt < comboWindow ? combo + 1 : 1;
     lastHitAt = now;
     bestCombo = Math.max(bestCombo, combo);
     hits++;
     if (primary) {
-      if (combo > 1 && combo % 5 === 0) points += 5 * combo;
+      points += comboMilestoneBonus(combo);
       if (behavior?.kind === "singularity") singularityHits++;
       if (behavior?.kind === "prism") {
         for (const t of nearestZones(field.zones, handle, behavior.chainCount ?? 2, behavior.chainRange ?? 900)) scoreHit(t, popValue, false);

@@ -11,6 +11,11 @@ import { useT, useLang, locName, locDesc } from "../i18n";
 import { WORKSHOP_CLICKER_ENABLED } from "../config/features";
 import { incomeBreakdown, PRESTIGE_TUNING } from "../game/prestige";
 import { getAchievementMomentumMult } from "../data/achievements";
+import { comboScoreMult, comboTier } from "../game/comboTiers";
+import { formatDecimal } from "../lib/formatNumber";
+import { useRunFx } from "../state/runFx";
+import { shopGoals } from "../state/nextGoal";
+import Contracts from "./Contracts";
 
 const fmtMult = (m: number) => (m >= 10 ? m.toFixed(1) : m.toFixed(2)).replace(/\.?0+$/, "");
 
@@ -46,8 +51,51 @@ function IncomeMultLine() {
 }
 import { Coins } from "lucide-react";
 
-export function HUDStats() {
+/** What the player is saving for, or how much gear is already within reach. */
+function NextGoalLine({ onOpenShop }: { onOpenShop?: () => void }) {
   const t = useT();
+  const lang = useLang();
+  const momentum = useGameStore((s) => s.momentum);
+  const owned = useGameStore((s) => s.owned);
+  const stats = useGameStore((s) => s.stats);
+  const { affordable, next } = useMemo(
+    () => shopGoals({ momentum, owned, stats }),
+    [momentum, owned, stats]
+  );
+  if (affordable === 0 && !next) return null;
+  const pct = next ? Math.min(1, momentum / next.cost) : 1;
+  return (
+    <button
+      type="button"
+      onClick={onOpenShop}
+      data-testid="next-goal"
+      className="pointer-events-auto mt-1.5 block w-full rounded text-left hover:brightness-125"
+    >
+      <span className="flex items-baseline gap-1.5 font-mono text-[9px] sm:text-[10px]">
+        {affordable > 0 ? (
+          <span className="font-semibold text-emerald-300">{t.hud.nextGoalReady(affordable)}</span>
+        ) : (
+          <>
+            <span className="text-slate-500">{t.hud.nextGoal}</span>
+            <span className="min-w-0 flex-1 truncate font-semibold text-slate-200">
+              {locName(lang, next!.category, next!.id, next!.name)}
+            </span>
+            <span className="text-slate-400">{Math.floor(pct * 100)}%</span>
+          </>
+        )}
+      </span>
+      {affordable === 0 && (
+        <span className="meter mt-1 block h-1">
+          <span style={{ width: `${pct * 100}%` }} />
+        </span>
+      )}
+    </button>
+  );
+}
+
+export function HUDStats({ onOpenShop }: { onOpenShop?: () => void }) {
+  const t = useT();
+  const report = useGameStore((s) => s.lastRunReport);
   const momentum = useGameStore((s) => s.momentum);
   const runMomentum = useGameStore((s) => s.runMomentum);
   const isRunning = useGameStore((s) => s.isRunning);
@@ -56,7 +104,6 @@ export function HUDStats() {
   const activeModifiers = useGameStore((s) => s.activeModifiers);
   const totalGoldenTokens = useGameStore((s) => s.totalGoldenTokens);
   const goldenTokenBonusMs = useGameStore((s) => s.goldenTokenBonusMs);
-  const pendingGoldenTokens = useGameStore((s) => s.pendingGoldenTokens);
   const cachedTotalCps = useGameStore((s) => s.cachedTotalCps);
   const clickCombo = useGameStore((s) => s.clickCombo);
   const arcSurgeUntil = useGameStore((s) => s.arcSurgeUntil);
@@ -64,8 +111,7 @@ export function HUDStats() {
 
   const showRunCard = isRunning || runMomentum > 0;
   const goldenActive = activeModifiers.find((m) => m.defId === "token-bonus");
-  const tokenReady = pendingGoldenTokens > 0;
-  const showTokenCard = totalGoldenTokens > 0 || !!goldenActive || tokenReady;
+  const showTokenCard = totalGoldenTokens > 0 || !!goldenActive;
 
   return (
     <div className="pointer-events-none space-y-2">
@@ -86,6 +132,7 @@ export function HUDStats() {
           />
         </div>
         <IncomeMultLine />
+        <NextGoalLine onOpenShop={onOpenShop} />
       </div>
 
       {WORKSHOP_CLICKER_ENABLED && surgeActive && (
@@ -110,7 +157,10 @@ export function HUDStats() {
                 <span className="text-amber-200">{t.hud.runInProgress}</span>
               </>
             ) : (
-              t.hud.lastRun
+              <>
+                {t.hud.lastRun}
+                {report?.isBest && <span className="tag text-amber-300">{t.hud.newBest}</span>}
+              </>
             )}
           </div>
           <FormattedNumber
@@ -118,48 +168,32 @@ export function HUDStats() {
             prefix="+"
             className="font-mono text-lg font-bold text-amber-200 sm:text-xl"
           />
+          {!isRunning && report && (
+            <div className="mt-0.5 font-mono text-[9px] text-slate-300">
+              {t.hud.report(report.hits, report.bestCombo, report.perfects)}
+            </div>
+          )}
           <div className="mt-0.5 font-mono text-[9px] text-slate-500">
             {t.hud.best} <FormattedNumberInline value={bestRunMomentum} /> · {t.hud.runs} {totalRuns}
           </div>
         </div>
       )}
 
+      {/* Ready tokens live on the gold Use Token key; this is just the running tally. */}
       {showTokenCard && (
         <div
-          className={`plate px-3 py-2 ${
-            tokenReady
-              ? "border-yellow-300/90 shadow-[0_0_30px_-6px_rgb(var(--c-yellow-400)/0.9)]"
-              : goldenActive
-                ? "border-yellow-300/60"
-                : ""
+          className={`plate flex w-fit items-center gap-2 whitespace-nowrap px-3 py-1.5 font-mono text-[10px] ${
+            goldenActive ? "border-yellow-300/60" : ""
           }`}
           title={t.hud.goldenTokensTitle}
         >
-          <div className="silk flex items-center gap-2 text-[9px] text-yellow-300/90">
-            <Coins size={12} strokeWidth={2} aria-hidden />
-            <span className="truncate">
-              {tokenReady
-                ? t.hud.tokensReady(pendingGoldenTokens)
-                : goldenActive
-                  ? t.hud.tokenBonusActive
-                  : t.hud.goldenTokens}
-            </span>
-          </div>
-          <div className="font-mono text-lg font-bold text-yellow-200 sm:text-xl">
-            {tokenReady ? (
-              <>
-                <span className="text-2xl sm:text-3xl">{pendingGoldenTokens}</span>
-                <span className="ml-2 text-[10px] text-yellow-200/80">
-                  {t.hud.tokensCaught(totalGoldenTokens)}
-                </span>
-              </>
-            ) : (
-              totalGoldenTokens
-            )}
-          </div>
-          <div className="mt-0.5 font-mono text-[9px] text-slate-500">
-            {t.hud.bonusDuration((goldenTokenBonusMs / 1000).toFixed(1))}
-          </div>
+          <Coins size={12} strokeWidth={2} className="text-yellow-300" aria-hidden />
+          <span className={goldenActive ? "font-bold text-yellow-200" : "text-yellow-300/90"}>
+            {goldenActive ? t.hud.tokenBonusActive : `${t.hud.goldenTokens} ${totalGoldenTokens}`}
+          </span>
+          {goldenTokenBonusMs > 0 && (
+            <span className="hidden text-slate-500 sm:inline">{t.hud.bonusDuration((goldenTokenBonusMs / 1000).toFixed(1))}</span>
+          )}
         </div>
       )}
     </div>
@@ -197,7 +231,7 @@ function buffRowClass(phase: BuffPhase) {
 }
 
 const VISIBLE_BUFF_SLOTS = 5;
-const BUFF_ROW_HEIGHT_PX = 44;
+const BUFF_ROW_HEIGHT_PX = 48;
 const BUFF_ROW_GAP_PX = 6;
 
 function ActiveBuffsPanel() {
@@ -541,49 +575,73 @@ function ActiveBuffsPanel() {
   );
 }
 
-export default function HUD({
-  buffsBottomOffset,
-}: {
-  buffsBottomOffset?: number;
-}) {
+/** Combo counter. The window bar runs on refs, and only while a combo is alive. */
+function ComboPlate() {
   const t = useT();
-  const combo = useGameStore((s) => s.combo);
-  const [now, setNow] = useState(() => performance.now());
+  const lang = useLang();
+  const count = useGameStore((s) => s.combo.count);
+  const isRunning = useGameStore((s) => s.isRunning);
+  const barRef = useRef<HTMLSpanElement>(null);
+  const active = isRunning && count > 1;
 
   useEffect(() => {
+    if (!active) return;
     let raf = 0;
     const tick = () => {
-      setNow(performance.now());
+      const { combo } = useGameStore.getState();
+      const { comboWindowMs, feverUntil } = useRunFx.getState();
+      const left = feverUntil > 0 ? 1 : 1 - (performance.now() - combo.lastHitAt) / comboWindowMs;
+      if (barRef.current) {
+        barRef.current.style.transform = `scaleX(${Math.max(0, Math.min(1, left))})`;
+      }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [active]);
 
-  const comboWindow = 1800;
-  const sinceHit = now - combo.lastHitAt;
-  const comboActive = combo.count > 1 && sinceHit < comboWindow;
-  const comboDecayPct = Math.max(0, Math.min(1, 1 - sinceHit / comboWindow));
-
+  if (!active) return null;
+  const tier = comboTier(count);
+  const color = tier?.color ?? "rgb(var(--c-amber-200))";
   return (
-    <div className="pointer-events-none absolute inset-0 flex flex-col">
-      <div className="pointer-events-none flex items-start justify-end p-3 pr-[max(1rem,env(safe-area-inset-right))] pt-[max(1rem,env(safe-area-inset-top))] sm:p-5 sm:pr-[max(1.25rem,env(safe-area-inset-right))] sm:pt-[max(1.25rem,env(safe-area-inset-top))]">
-        {comboActive && (
-          <div className="plate toast-pop border-amber-400/50 px-3 py-1.5 text-right sm:px-4 sm:py-2.5" key={Math.min(combo.count, 999)}>
-            <div className="silk text-[9px] text-amber-200/80 sm:text-[10px]">
-              {t.hud.combo}
-            </div>
-            <div className="font-display text-2xl font-black italic leading-none text-amber-200 sm:text-4xl">
-              ×{combo.count}
-            </div>
-            <div className="meter mt-1.5 h-1 w-full">
-              <span
-                className="transition-[width] duration-100 ease-linear"
-                style={{ width: `${comboDecayPct * 100}%`, background: "rgb(var(--c-amber-300))" }}
-              />
-            </div>
-          </div>
-        )}
+    <div className="plate px-3 py-1.5 text-right sm:px-4 sm:py-2.5" style={{ borderColor: color }} data-testid="combo">
+      <div className="flex items-baseline justify-end gap-2">
+        <span className="font-mono text-[10px] font-bold text-slate-300">
+          ×{formatDecimal(Number(comboScoreMult(count).toFixed(2)), lang)}
+        </span>
+        <span className="silk text-[9px] sm:text-[10px]">{t.hud.combo}</span>
+      </div>
+      <div
+        key={count}
+        className="combo-bump font-display text-3xl font-black italic leading-none sm:text-5xl pr-1.5"
+        style={{ color }}
+      >
+        {count}
+      </div>
+      <div className="meter mt-1.5 h-1 w-full">
+        <span ref={barRef} className="w-full origin-left" style={{ background: color }} />
+      </div>
+    </div>
+  );
+}
+
+export default function HUD({
+  buffsBottomOffset,
+  workshopOpen = false,
+}: {
+  buffsBottomOffset?: number;
+  /** The desktop workshop drawer covers the right edge; slide the HUD clear of it. */
+  workshopOpen?: boolean;
+}) {
+  return (
+    <div
+      className={`pointer-events-none absolute inset-0 flex flex-col transition-[padding] duration-300 ease-out ${
+        workshopOpen ? "md:pr-80" : ""
+      }`}
+    >
+      <div className="pointer-events-none flex items-start justify-end gap-3 p-3 pr-[max(1rem,env(safe-area-inset-right))] pt-[max(1rem,env(safe-area-inset-top))] sm:p-5 sm:pr-[max(1.25rem,env(safe-area-inset-right))] sm:pt-[max(1.25rem,env(safe-area-inset-top))]">
+        <ComboPlate />
+        <Contracts className="hidden w-64 md:block" />
       </div>
 
       <div
@@ -606,7 +664,7 @@ function Hint() {
   const isRunning = useGameStore((s) => s.isRunning);
   if (totalRuns > 0 || isRunning) return null;
   return (
-    <div className="plate pointer-events-none absolute bottom-48 left-1/2 w-[min(20rem,calc(100%-1.5rem))] -translate-x-1/2 px-3 py-1.5 text-center font-mono text-[11px] text-slate-300 sm:bottom-52 sm:w-[min(22rem,calc(100%-2rem))] sm:px-4 sm:py-2 sm:text-xs md:bottom-44 md:w-auto">
+    <div className="plate pointer-events-none absolute bottom-56 left-1/2 w-[min(20rem,calc(100%-1.5rem))] -translate-x-1/2 px-3 py-1.5 text-center font-mono text-[11px] text-slate-300 sm:w-[min(22rem,calc(100%-2rem))] sm:px-4 sm:py-2 sm:text-xs md:bottom-6 md:w-auto">
       {t.hud.hintBefore}
       <span className="font-semibold text-brand-300">{t.controls.startRun}</span>
       {t.hud.hintAfter}

@@ -21,11 +21,38 @@ export const CLICKER_TUNING = {
   arcSurgeMult: 7,
   arcSurgeMinIntervalMs: 60_000,
   arcSurgeMaxIntervalMs: 180_000,
+  /** Arc Surge also doubles arena hits while it lasts. */
+  arcSurgeArenaMult: 2,
   workshopCpsLogFactor: 0.1,
 } as const;
 
 export function generatorCost(baseCost: number, costMult: number, owned: number): number {
   return Math.floor(baseCost * Math.pow(costMult, Math.max(0, owned)));
+}
+
+/** Cost of `count` more copies, summed copy by copy so it matches single buys. */
+export function bulkGeneratorCost(baseCost: number, costMult: number, owned: number, count: number): number {
+  let total = 0;
+  for (let i = 0; i < count; i++) total += generatorCost(baseCost, costMult, owned + i);
+  return total;
+}
+
+/** How many more copies `momentum` pays for. */
+export function maxAffordableGenerators(
+  baseCost: number,
+  costMult: number,
+  owned: number,
+  momentum: number
+): number {
+  let left = momentum;
+  let n = 0;
+  while (n < 1000) {
+    const c = generatorCost(baseCost, costMult, owned + n);
+    if (!(c <= left)) break;
+    left -= c;
+    n++;
+  }
+  return n;
 }
 
 export function clickUpgradeCost(baseCost: number, costMult: number, level: number): number {
@@ -46,7 +73,20 @@ export function generatorCps(baseCps: number, owned: number): number {
 export function clickUpgradeMultFromLevels(
   levels: Record<string, number>,
   effects: Record<string, ClickUpgradeEffect>
-): { clickMult: number; workshopMult: number; extraBaseClick: number } {
+): {
+  clickMult: number;
+  workshopMult: number;
+  extraBaseClick: number;
+  /** Share of passive income per second added to each pump. */
+  cpsShare: number;
+  /** Run Charge gained per pump, relative to the base. */
+  chargeMult: number;
+  /** Multiplier on arena hits. */
+  arenaMult: number;
+} {
+  let cpsShare = 0;
+  let chargeMult = 1;
+  let arenaMult = 1;
   let clickMult = 1;
   let workshopMult = 1;
   let extraBaseClick = 0;
@@ -65,10 +105,17 @@ export function clickUpgradeMultFromLevels(
         workshopMult *= Math.pow(effect.factor, level);
         break;
       case "cpsPerClickLevel":
+        cpsShare += (effect.percent / 100) * level;
+        break;
+      case "runCharge":
+        chargeMult += effect.add * level;
+        break;
+      case "arenaMult":
+        arenaMult += effect.add * level;
         break;
     }
   }
-  return { clickMult, workshopMult, extraBaseClick };
+  return { clickMult, workshopMult, extraBaseClick, cpsShare, chargeMult, arenaMult };
 }
 
 export function computeTotalCps(
@@ -99,6 +146,8 @@ export interface ClickGainInput {
   baseClickPower: number;
   clickUpgradeExtraBase: number;
   clickMult: number;
+  /** Momentum added per pump from passive income (already globally multiplied). */
+  cpsBonus?: number;
   clickComboStacks: number;
   achievementCount: number;
   isRunning: boolean;
@@ -116,14 +165,13 @@ export function computeClickGain(input: ClickGainInput): number {
   const ach = getAchievementMomentumMult(input.achievementCount);
   const surge = input.arcSurgeActive ? input.arcSurgeMult : 1;
   const runFactor = input.isRunning ? CLICKER_TUNING.clickDuringRunFactor : 1;
-  const raw =
+  const power =
     (input.baseClickPower + input.clickUpgradeExtraBase) *
-    input.clickMult *
-    comboBonus *
-    ach *
-    surge *
-    runFactor *
-    input.globalMult;
+      input.clickMult *
+      ach *
+      input.globalMult +
+    (input.cpsBonus ?? 0);
+  const raw = power * comboBonus * surge * runFactor;
   return Math.max(1, Math.floor(raw));
 }
 

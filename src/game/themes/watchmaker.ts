@@ -16,6 +16,10 @@ const BACKDROPS: Record<string, { top: string; bottom: string; grain: string; ge
   "bumper-colosseum": { top: "#3f2d16", bottom: "#170f06", grain: "#f2d98f", gear: "#e9c25a" },
   layers: { top: "#1a2b29", bottom: "#081110", grain: "#b9e0d4", gear: "#cdb46e" },
   "black-hole": { top: "#141019", bottom: "#030204", grain: "#b8a6d9", gear: "#9d86c9" },
+  "moon-base": { top: "#2b2f3b", bottom: "#0b0d13", grain: "#c9d0e6", gear: "#a9b4cf" },
+  "conveyor-yard": { top: "#42300f", bottom: "#161005", grain: "#f5d27a", gear: "#e5ad3a" },
+  "magnet-storm": { top: "#3a1a30", bottom: "#130710", grain: "#e8a9cf", gear: "#cf7ba8" },
+  "powder-works": { top: "#421b12", bottom: "#160705", grain: "#f5a987", gear: "#e5743a" },
 };
 
 let grainCache: { key: string; canvas: HTMLCanvasElement } | null = null;

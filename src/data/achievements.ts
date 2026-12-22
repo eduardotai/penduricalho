@@ -277,6 +277,116 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     hidden: true,
     requirement: { type: "stat", stat: "totalMomentum", gte: 25_000_000 },
   },
+  // === v27: Pulse, special orbs, Fever, contracts, prestige ===
+  {
+    id: "perfect-form",
+    category: "feats",
+    icon: "🎯",
+    requirement: { type: "counter", counter: "totalPerfects", gte: 25 },
+  },
+  {
+    id: "metronome-soul",
+    category: "feats",
+    icon: "🎼",
+    requirement: { type: "counter", counter: "totalPerfects", gte: 300 },
+  },
+  {
+    id: "glass-breaker",
+    category: "feats",
+    icon: "💣",
+    requirement: { type: "counter", counter: "totalSpecials", gte: 50 },
+  },
+  {
+    id: "chain-reaction",
+    category: "feats",
+    icon: "⛓️",
+    requirement: { type: "counter", counter: "totalSpecials", gte: 1000 },
+  },
+  {
+    id: "first-fever",
+    category: "combo",
+    icon: "🌡️",
+    requirement: { type: "counter", counter: "totalFevers", gte: 1 },
+  },
+  {
+    id: "fever-dream",
+    category: "combo",
+    icon: "🔥",
+    requirement: { type: "counter", counter: "totalFevers", gte: 50 },
+  },
+  {
+    id: "fine-dealer",
+    category: "workshop",
+    icon: "📜",
+    requirement: { type: "counter", counter: "contractsDone", gte: 5 },
+  },
+  {
+    id: "master-contractor",
+    category: "workshop",
+    icon: "🖋️",
+    requirement: { type: "counter", counter: "contractsDone", gte: 30 },
+  },
+  {
+    id: "guild-legend",
+    category: "workshop",
+    icon: "🏛️",
+    requirement: { type: "counter", counter: "contractsDone", gte: 100 },
+  },
+  {
+    id: "first-melt",
+    category: "feats",
+    icon: "⚒️",
+    requirement: { type: "counter", counter: "prestigeCount", gte: 1 },
+  },
+  {
+    id: "cog-wheeler",
+    category: "feats",
+    icon: "🛠️",
+    requirement: { type: "counter", counter: "prestigeCount", gte: 5 },
+  },
+  {
+    id: "frequent-flyer",
+    category: "runs",
+    icon: "🎢",
+    requirement: { type: "topLevel", key: "totalRuns", gte: 250 },
+  },
+  {
+    id: "big-payday",
+    category: "runs",
+    icon: "💰",
+    requirement: { type: "topLevel", key: "bestRunMomentum", gte: 100_000 },
+  },
+  {
+    id: "engine-room",
+    category: "workshop",
+    icon: "🚂",
+    requirement: { type: "stat", stat: "totalGenerators", gte: 200 },
+  },
+  {
+    id: "grid-operator",
+    category: "workshop",
+    icon: "🔌",
+    requirement: { type: "workshopCps", gte: 10_000 },
+  },
+  {
+    id: "star-forge",
+    category: "momentum",
+    icon: "🌟",
+    requirement: { type: "stat", stat: "totalMomentum", gte: 250_000_000 },
+  },
+  {
+    id: "pyromaniac",
+    category: "collection",
+    icon: "🎆",
+    requirement: { type: "owns", kind: "site", id: "powder-works" },
+  },
+  {
+    id: "heat-death",
+    category: "secret",
+    icon: "🧊",
+    hidden: true,
+    requirement: { type: "stat", stat: "totalMomentum", gte: 10_000_000_000 },
+  },
 ];
 
 export const ACHIEVEMENT_MAP = new Map<string, AchievementDef>(
@@ -351,17 +461,7 @@ export function evaluateAchievement(
       break;
     }
     case "counter": {
-      const anySnap = snapshot as {
-        totalGoldenSpent: number;
-        blackHoleCaptures: number;
-        totalArcSurges?: number;
-      };
-      const val =
-        req.counter === "totalGoldenSpent"
-          ? anySnap.totalGoldenSpent
-          : req.counter === "totalArcSurges"
-            ? anySnap.totalArcSurges ?? 0
-            : anySnap.blackHoleCaptures;
+      const val = (snapshot as unknown as Record<string, number | undefined>)[req.counter] ?? 0;
       progress = Math.max(0, Math.min(val, req.gte));
       target = req.gte;
       break;
@@ -433,6 +533,11 @@ export function getAllAchievementProgress(snapshot: {
   totalGoldenTokens: number;
   cachedTotalCps?: number;
   totalArcSurges?: number;
+  totalPerfects?: number;
+  totalSpecials?: number;
+  totalFevers?: number;
+  contractsDone?: number;
+  prestigeCount?: number;
   unlocked: Record<string, number>;
 }): Record<string, AchievementProgress> {
   const out: Record<string, AchievementProgress> = {};
@@ -448,6 +553,11 @@ export function getAllAchievementProgress(snapshot: {
       totalGoldenTokens: snapshot.totalGoldenTokens,
       cachedTotalCps: snapshot.cachedTotalCps,
       totalArcSurges: snapshot.totalArcSurges,
+      totalPerfects: snapshot.totalPerfects,
+      totalSpecials: snapshot.totalSpecials,
+      totalFevers: snapshot.totalFevers,
+      contractsDone: snapshot.contractsDone,
+      prestigeCount: snapshot.prestigeCount,
       unlocked: snapshot.unlocked,
     });
   }
@@ -456,8 +566,8 @@ export function getAllAchievementProgress(snapshot: {
 
 /** Current global momentum multiplier from achievements (small permanent bonus). */
 export function getAchievementMomentumMult(count: number): number {
-  // ~0.25% per achievement, hard cap at 12% for the starter roster (~48 theoretical max before more content).
+  // 0.25% per achievement, capped at 20% (room for an 80-strong roster).
   const per = 0.0025;
-  const max = 0.12;
+  const max = 0.2;
   return 1 + Math.min(count * per, max);
 }

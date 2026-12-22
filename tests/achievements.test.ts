@@ -54,8 +54,8 @@ test("every achievement at 100% reports unlocked (no 100%-but-locked states)", (
   assert.equal(all["first-arc"].unlocked, true);
 });
 
-test("momentum bonus grows with unlocked count and caps at 12%", () => {
+test("momentum bonus grows with unlocked count and caps at 20%", () => {
   assert.equal(getAchievementMomentumMult(0), 1);
   assert.ok(Math.abs(getAchievementMomentumMult(2) - 1.005) < 1e-9);
-  assert.equal(getAchievementMomentumMult(1000), 1.12);
+  assert.equal(getAchievementMomentumMult(1000), 1.2);
 });

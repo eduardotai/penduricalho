@@ -1,3 +1,5 @@
+import type { OrbKind } from "./game/orbs";
+
 export type Vec2 = { x: number; y: number };
 
 export type Rarity = "common" | "rare" | "epic" | "legendary";
@@ -62,7 +64,9 @@ export type BobBehaviorKind =
   | "comet"
   | "midas"
   | "prism"
-  | "singularity";
+  | "singularity"
+  | "storm"
+  | "bomber";
 
 export interface BobBehavior {
   kind: BobBehaviorKind;
@@ -161,6 +165,13 @@ export interface BobBehavior {
   chainCount?: number;
   /** Max arc distance (world units). */
   chainRange?: number;
+  // --- storm (Dynamo) / bomber (Demolition) ---
+  /** Real hits between two bolts / blasts. */
+  everyHits?: number;
+  /** Orbs a bolt jumps through. */
+  boltJumps?: number;
+  /** Blast radius (world units). */
+  blastRadius?: number;
   // --- singularity (also reads pullRadius / pullStrength / tokenPullStrength) ---
   /** Size gain per real hit (fraction). */
   growthPerHit?: number;
@@ -374,6 +385,8 @@ export interface SiteDef {
   ambient?: Vec2;
   /** A map-specific mechanic layered on top of the walls (see game/mapMechanics.ts). */
   mechanic?: SiteMechanic;
+  /** Multiplier on how often special orbs appear here. */
+  specialOrbMult?: number;
   hitZoneCount: number;
   hitZoneRadius: [number, number];
   background: string;
@@ -419,6 +432,8 @@ export interface HitZone {
   modifierChance: number;
   /** Midas gild stacks (runtime only; a fresh field starts at 0). */
   gild?: number;
+  /** Special orb kind (game/orbs.ts); undefined = an ordinary orb. */
+  orb?: OrbKind;
 }
 
 export interface ActiveModifier {
@@ -554,7 +569,12 @@ export type ClickUpgradeEffect =
   | { kind: "addBaseClick"; amount: number }
   | { kind: "multClick"; factor: number }
   | { kind: "multAllWorkshop"; factor: number }
-  | { kind: "cpsPerClickLevel"; percent: number };
+  /** Each level adds this % of passive income per second to every pump. */
+  | { kind: "cpsPerClickLevel"; percent: number }
+  /** Each level adds this fraction of the base Run Charge per pump. */
+  | { kind: "runCharge"; add: number }
+  /** Each level adds this fraction to every arena hit. */
+  | { kind: "arenaMult"; add: number };
 
 export interface ClickUpgradeDef {
   id: string;
@@ -658,7 +678,15 @@ export type AchievementRequirement =
   | { type: "ownedCount"; kind?: ItemKind; min: number }
   | {
       type: "counter";
-      counter: "totalGoldenSpent" | "blackHoleCaptures" | "totalArcSurges";
+      counter:
+        | "totalGoldenSpent"
+        | "blackHoleCaptures"
+        | "totalArcSurges"
+        | "totalPerfects"
+        | "totalSpecials"
+        | "totalFevers"
+        | "contractsDone"
+        | "prestigeCount";
       gte: number;
     }
   | { type: "custom"; id: "hasLegendary" | "hasAnyBehaviorBob" | "hasAnyBehaviorAttachment" }
